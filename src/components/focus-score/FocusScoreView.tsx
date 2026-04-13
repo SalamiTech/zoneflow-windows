@@ -1,0 +1,164 @@
+import { useEffect } from "react";
+import { useStatsStore } from "../../stores/statsStore";
+import { useAuthStore } from "../../stores/authStore";
+import { Target, TrendingUp, Zap, Flame, Coffee } from "lucide-react";
+
+export function FocusScoreView() {
+  const { focusScore, dailyChallenges, weeklyChallenges, fetchStats } = useStatsStore();
+  const user = useAuthStore((s) => s.user);
+
+  useEffect(() => {
+    if (user) fetchStats();
+  }, [user]);
+
+  if (!user) {
+    return (
+      <div className="flex items-center justify-center h-full text-zf-text-secondary">
+        Sign in to view your focus score
+      </div>
+    );
+  }
+
+  const scoreColor =
+    focusScore.total >= 80 ? "#40FFB0" : focusScore.total >= 50 ? "#FFD93D" : "#FF6B6B";
+
+  return (
+    <div className="p-6 h-full overflow-y-auto">
+      <div className="max-w-2xl mx-auto">
+        <h1 className="text-xl font-bold mb-6">Focus Score</h1>
+
+        {/* Main score */}
+        <div className="flex items-center justify-center mb-8">
+          <div className="relative w-[160px] h-[160px]">
+            <svg width={160} height={160} className="-rotate-90">
+              <circle
+                cx={80}
+                cy={80}
+                r={70}
+                fill="none"
+                stroke="rgba(255,255,255,0.04)"
+                strokeWidth={8}
+              />
+              <circle
+                cx={80}
+                cy={80}
+                r={70}
+                fill="none"
+                stroke={scoreColor}
+                strokeWidth={8}
+                strokeLinecap="round"
+                strokeDasharray={2 * Math.PI * 70}
+                strokeDashoffset={2 * Math.PI * 70 * (1 - focusScore.total / 100)}
+                style={{ transition: "stroke-dashoffset 1s ease" }}
+              />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center">
+              <span className="text-4xl font-bold font-mono" style={{ color: scoreColor }}>
+                {focusScore.total}
+              </span>
+              <span className="text-[10px] text-zf-text-secondary">/ 100</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Score breakdown */}
+        <div className="bg-zf-surface rounded-xl p-6 mb-6">
+          <h3 className="text-[10px] font-bold tracking-widest text-zf-text-secondary mb-4">
+            BREAKDOWN
+          </h3>
+          <div className="space-y-3">
+            <ScoreBar icon={<Target size={16} />} label="Completion" value={focusScore.completion} weight="25%" color="#4F8CFF" />
+            <ScoreBar icon={<TrendingUp size={16} />} label="Consistency" value={focusScore.consistency} weight="25%" color="#40FFB0" />
+            <ScoreBar icon={<Zap size={16} />} label="Quality" value={focusScore.quality} weight="20%" color="#C77DFF" />
+            <ScoreBar icon={<Flame size={16} />} label="Streak" value={focusScore.streak} weight="15%" color="#FF9F43" />
+            <ScoreBar icon={<Coffee size={16} />} label="Breaks" value={focusScore.breaks} weight="15%" color="#FFD93D" />
+          </div>
+        </div>
+
+        {/* Challenges */}
+        <div className="grid grid-cols-2 gap-4">
+          <div className="bg-zf-surface rounded-xl p-6">
+            <h3 className="text-[10px] font-bold tracking-widest text-zf-text-secondary mb-4">
+              DAILY CHALLENGES
+            </h3>
+            <div className="space-y-3">
+              {dailyChallenges.map((c) => (
+                <ChallengeItem key={c.id} challenge={c} />
+              ))}
+              {dailyChallenges.length === 0 && (
+                <p className="text-sm text-zf-text-secondary">No challenges today</p>
+              )}
+            </div>
+          </div>
+          <div className="bg-zf-surface rounded-xl p-6">
+            <h3 className="text-[10px] font-bold tracking-widest text-zf-text-secondary mb-4">
+              WEEKLY CHALLENGES
+            </h3>
+            <div className="space-y-3">
+              {weeklyChallenges.map((c) => (
+                <ChallengeItem key={c.id} challenge={c} />
+              ))}
+              {weeklyChallenges.length === 0 && (
+                <p className="text-sm text-zf-text-secondary">No challenges this week</p>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ScoreBar({
+  icon,
+  label,
+  value,
+  weight,
+  color,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: number;
+  weight: string;
+  color: string;
+}) {
+  return (
+    <div className="flex items-center gap-3">
+      <div style={{ color }}>{icon}</div>
+      <div className="flex-1">
+        <div className="flex items-center justify-between mb-1">
+          <span className="text-sm">{label}</span>
+          <span className="text-xs text-zf-text-secondary">{weight}</span>
+        </div>
+        <div className="h-1.5 bg-zf-surface-light rounded-full overflow-hidden">
+          <div
+            className="h-full rounded-full transition-all duration-700"
+            style={{ width: `${value}%`, backgroundColor: color }}
+          />
+        </div>
+      </div>
+      <span className="text-sm font-mono w-8 text-right" style={{ color }}>
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function ChallengeItem({ challenge }: { challenge: { title: string; description: string; progress: number; target: number; completed: boolean } }) {
+  const pct = Math.min(100, (challenge.progress / challenge.target) * 100);
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between">
+        <span className="text-sm">{challenge.title}</span>
+        {challenge.completed && <span className="text-xs text-zf-break">Done!</span>}
+      </div>
+      <p className="text-[10px] text-zf-text-secondary">{challenge.description}</p>
+      <div className="h-1 bg-zf-surface-light rounded-full overflow-hidden">
+        <div
+          className="h-full rounded-full bg-zf-accent transition-all"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}

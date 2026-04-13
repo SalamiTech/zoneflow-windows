@@ -11,10 +11,18 @@ interface StatsStoreState {
   longestStreak: number;
   totalFocusMinutes: number;
   totalSessions: number;
+  completedSessions: number;
+  cancelledSessions: number;
   focusScore: FocusScoreBreakdown;
+  scoreTrend: "rising" | "stable" | "falling";
+  previousScore: number;
   badges: Badge[];
   dailyChallenges: Challenge[];
   weeklyChallenges: Challenge[];
+  challengeDate: string;
+  challengeWeek: number;
+  deepFocusStreak: number;
+  lastSessionScore: number;
   loading: boolean;
 
   fetchStats: () => Promise<void>;
@@ -24,6 +32,11 @@ interface StatsStoreState {
   generateDailyChallenges: () => void;
   generateWeeklyChallenges: () => void;
   getLast7Days: () => { date: string; sessions: number; focusMinutes: number }[];
+  getWeakestFactor: () => string;
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
 }
 
 export const useStatsStore = create<StatsStoreState>((set, get) => ({
@@ -32,10 +45,18 @@ export const useStatsStore = create<StatsStoreState>((set, get) => ({
   longestStreak: 0,
   totalFocusMinutes: 0,
   totalSessions: 0,
+  completedSessions: 0,
+  cancelledSessions: 0,
   focusScore: { completion: 0, consistency: 0, quality: 0, streak: 0, breaks: 0, total: 0 },
+  scoreTrend: "stable",
+  previousScore: 0,
   badges: ALL_BADGES.map((b) => ({ ...b })),
   dailyChallenges: [],
   weeklyChallenges: [],
+  challengeDate: "",
+  challengeWeek: 0,
+  deepFocusStreak: 0,
+  lastSessionScore: 0,
   loading: false,
 
   fetchStats: async () => {
@@ -43,32 +64,47 @@ export const useStatsStore = create<StatsStoreState>((set, get) => ({
     if (!user) return;
     set({ loading: true });
 
-    const { data: stats } = await supabase
-      .from("daily_stats")
-      .select("*")
-      .eq("user_id", user.id)
-      .order("date", { ascending: false })
-      .limit(90);
+    const [statsResult, profileResult, sessionsResult] = await Promise.all([
+      supabase
+        .from("daily_stats")
+        .select("*")
+        .eq("user_id", user.id)
+        .order("date", { ascending: false })
+        .limit(90),
+      supabase
+        .from("profiles")
+        .select("current_streak, longest_streak, total_focus_minutes, total_sessions, focus_score")
+        .eq("id", user.id)
+        .single(),
+      supabase
+        .from("focus_sessions")
+        .select("status")
+        .eq("user_id", user.id)
+        .eq("mode", "focus"),
+    ]);
 
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("current_streak, longest_streak, total_focus_minutes, total_sessions, focus_score")
-      .eq("id", user.id)
-      .single();
-
-    const dailyStats = (stats ?? []) as DailyStats[];
+    const dailyStats = (statsResult.data ?? []) as DailyStats[];
+    const sessions = sessionsResult.data ?? [];
+    const completedSessions = sessions.filter((s: { status: string }) => s.status === "completed").length;
+    const cancelledSessions = sessions.filter((s: { status: string }) => s.status === "cancelled").length;
 
     set({
       dailyStats,
-      currentStreak: profile?.current_streak ?? 0,
-      longestStreak: profile?.longest_streak ?? 0,
-      totalFocusMinutes: profile?.total_focus_minutes ?? 0,
-      totalSessions: profile?.total_sessions ?? 0,
+      currentStreak: profileResult.data?.current_streak ?? 0,
+      longestStreak: profileResult.data?.longest_streak ?? 0,
+      totalFocusMinutes: profileResult.data?.total_focus_minutes ?? 0,
+      totalSessions: profileResult.data?.total_sessions ?? 0,
+      completedSessions,
+      cancelledSessions,
       loading: false,
     });
 
+    const previousScore = get().focusScore.total;
     const score = get().calculateFocusScore();
-    set({ focusScore: score });
+    const diff = score.total - previousScore;
+    const trend = diff > 3 ? "rising" : diff < -3 ? "falling" : "stable";
+
+    set({ focusScore: score, scoreTrend: trend, previousScore });
     get().checkBadges();
     get().generateDailyChallenges();
     get().generateWeeklyChallenges();
@@ -127,57 +163,172 @@ export const useStatsStore = create<StatsStoreState>((set, get) => ({
       useAuthStore.getState().fetchProfile();
     }
 
+    // Check time-of-day badges
+    const hour = new Date().getHours();
+    if (hour >= 22 || hour < 7) {
+      const badgeId = hour >= 22 ? "night_owl" : "early_bird";
+      const { badges } = get();
+      const updated = badges.map((b) =>
+        b.id === badgeId && !b.earned
+          ? { ...b, earned: true, earned_at: new Date().toISOString() }
+          : b
+      );
+      set({ badges: updated });
+    }
+
     await get().fetchStats();
   },
 
+  // Exact match of FocusScoreEngine.swift algorithm
   calculateFocusScore: () => {
-    const { dailyStats, currentStreak, totalSessions } = get();
-    const recent = dailyStats.slice(0, 7);
+    const { dailyStats, currentStreak, completedSessions, cancelledSessions, totalSessions } = get();
 
-    const avgSessions = recent.length > 0
-      ? recent.reduce((sum, d) => sum + d.sessions, 0) / recent.length
-      : 0;
+    // 1. Completion Rate (25%) — completed / (completed + cancelled)
+    let completionRate: number;
+    if (completedSessions + cancelledSessions === 0) {
+      completionRate = 50; // Default for new users
+    } else {
+      completionRate = clamp((completedSessions * 100) / (completedSessions + cancelledSessions), 0, 100);
+    }
 
-    const completion = Math.min(100, (avgSessions / 4) * 100) * 0.25;
-    const consistency = Math.min(100, (recent.filter((d) => d.sessions > 0).length / 7) * 100) * 0.25;
-    const quality = Math.min(100, totalSessions > 0 ? 70 + Math.min(30, totalSessions * 0.3) : 0) * 0.20;
-    const streak = Math.min(100, (currentStreak / 7) * 100) * 0.15;
-    const breaks = 75 * 0.15; // Assume good break habits
+    // 2. Consistency (25%) — days with 1+ sessions in last 14 days
+    const last14Days = new Set<string>();
+    for (let i = 0; i < 14; i++) {
+      last14Days.add(format(subDays(new Date(), i), "yyyy-MM-dd"));
+    }
+    const activeDays = dailyStats.filter((s) => last14Days.has(s.date) && s.sessions > 0).length;
+    const consistency = clamp((activeDays * 100) / 14, 0, 100);
 
-    const total = Math.round(completion + consistency + quality + streak + breaks);
+    // 3. Session Quality (20%) — average focus score from recent sessions, default 70 for new users
+    const recentWithScores = dailyStats.slice(0, 20).filter((s) => s.focus_score > 0);
+    let quality: number;
+    if (recentWithScores.length === 0) {
+      quality = totalSessions > 0 ? 70 : 0;
+    } else {
+      quality = clamp(
+        recentWithScores.reduce((sum, s) => sum + s.focus_score, 0) / recentWithScores.length,
+        0,
+        100
+      );
+    }
 
-    return { completion: Math.round(completion / 0.25), consistency: Math.round(consistency / 0.25), quality: Math.round(quality / 0.20), streak: Math.round(streak / 0.15), breaks: Math.round(breaks / 0.15), total };
+    // 4. Streak Bonus (15%) — tiered based on streak length
+    let streakBonus: number;
+    if (currentStreak >= 31) streakBonus = 100;
+    else if (currentStreak >= 15) streakBonus = 90;
+    else if (currentStreak >= 8) streakBonus = 75;
+    else if (currentStreak >= 4) streakBonus = 55;
+    else if (currentStreak >= 1) streakBonus = 30;
+    else streakBonus = 0;
+
+    // 5. Break Compliance (15%) — default 80 if no break data
+    const breakCompliance = 80; // Tracked per-session on macOS; default here
+
+    // Weighted total
+    const total = clamp(
+      Math.round(
+        (completionRate * 25 + consistency * 25 + quality * 20 + streakBonus * 15 + breakCompliance * 15) / 100
+      ),
+      0,
+      100
+    );
+
+    return {
+      completion: Math.round(completionRate),
+      consistency: Math.round(consistency),
+      quality: Math.round(quality),
+      streak: Math.round(streakBonus),
+      breaks: Math.round(breakCompliance),
+      total,
+    };
+  },
+
+  getWeakestFactor: () => {
+    const { focusScore } = get();
+    const factors = [
+      { name: "completion", value: focusScore.completion },
+      { name: "consistency", value: focusScore.consistency },
+      { name: "quality", value: focusScore.quality },
+      { name: "streak", value: focusScore.streak },
+      { name: "breaks", value: focusScore.breaks },
+    ];
+    factors.sort((a, b) => a.value - b.value);
+    return factors[0].name;
   },
 
   checkBadges: () => {
-    const { totalSessions, currentStreak, totalFocusMinutes, focusScore, badges } = get();
+    const { totalSessions, currentStreak, totalFocusMinutes, badges, deepFocusStreak, lastSessionScore } = get();
     const updated = badges.map((b) => {
       if (b.earned) return b;
       let earned = false;
-      if (b.category === "milestones") earned = totalSessions >= b.requirement;
-      else if (b.category === "streaks") earned = currentStreak >= b.requirement;
-      else if (b.category === "time") earned = totalFocusMinutes >= b.requirement;
-      else if (b.category === "quality") earned = focusScore.total >= b.requirement;
+
+      switch (b.id) {
+        // Milestones
+        case "first_focus": earned = totalSessions >= 1; break;
+        case "ten_sessions": earned = totalSessions >= 10; break;
+        case "fifty_sessions": earned = totalSessions >= 50; break;
+        case "hundred_sessions": earned = totalSessions >= 100; break;
+        case "five_hundred_sessions": earned = totalSessions >= 500; break;
+        // Streaks
+        case "streak_3": earned = currentStreak >= 3; break;
+        case "streak_7": earned = currentStreak >= 7; break;
+        case "streak_14": earned = currentStreak >= 14; break;
+        case "streak_30": earned = currentStreak >= 30; break;
+        case "streak_100": earned = currentStreak >= 100; break;
+        // Time (minutes)
+        case "hour_1": earned = totalFocusMinutes >= 60; break;
+        case "hour_10": earned = totalFocusMinutes >= 600; break;
+        case "hour_50": earned = totalFocusMinutes >= 3000; break;
+        case "hour_100": earned = totalFocusMinutes >= 6000; break;
+        // Quality
+        case "perfect_score": earned = lastSessionScore >= 100; break;
+        case "deep_focus_5": earned = deepFocusStreak >= 5; break;
+        case "deep_focus_10": earned = deepFocusStreak >= 10; break;
+        // Special (time-of-day badges handled in recordSession)
+        case "task_crusher": {
+          const today = format(new Date(), "yyyy-MM-dd");
+          const todayStats = get().dailyStats.find((s) => s.date === today);
+          earned = (todayStats?.tasks_done ?? 0) >= 10;
+          break;
+        }
+        case "all_badges": {
+          const otherBadges = badges.filter((ob) => ob.id !== "all_badges");
+          earned = otherBadges.every((ob) => ob.earned);
+          break;
+        }
+        default: break;
+      }
+
       return earned ? { ...b, earned: true, earned_at: new Date().toISOString() } : b;
     });
     set({ badges: updated });
   },
 
   generateDailyChallenges: () => {
-    const { dailyChallenges } = get();
-    if (dailyChallenges.length > 0) return;
+    const today = format(new Date(), "yyyy-MM-dd");
+    const { challengeDate, dailyChallenges } = get();
+    if (challengeDate === today && dailyChallenges.length > 0) return;
+
     const shuffled = [...DAILY_CHALLENGE_POOL].sort(() => Math.random() - 0.5);
     set({
       dailyChallenges: shuffled.slice(0, 3).map((c) => ({ ...c, progress: 0, completed: false })),
+      challengeDate: today,
     });
   },
 
   generateWeeklyChallenges: () => {
-    const { weeklyChallenges } = get();
-    if (weeklyChallenges.length > 0) return;
+    const now = new Date();
+    const weekStart = new Date(now);
+    weekStart.setDate(now.getDate() - now.getDay() + 1); // Monday
+    const weekNum = Math.floor(weekStart.getTime() / (7 * 24 * 60 * 60 * 1000));
+
+    const { challengeWeek, weeklyChallenges } = get();
+    if (challengeWeek === weekNum && weeklyChallenges.length > 0) return;
+
     const shuffled = [...WEEKLY_CHALLENGE_POOL].sort(() => Math.random() - 0.5);
     set({
       weeklyChallenges: shuffled.slice(0, 2).map((c) => ({ ...c, progress: 0, completed: false })),
+      challengeWeek: weekNum,
     });
   },
 

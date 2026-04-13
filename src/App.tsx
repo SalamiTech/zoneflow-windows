@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { AppLayout } from "./components/layout/AppLayout";
 import { AuthView } from "./components/auth/AuthView";
 import { AmbientSoundEngine } from "./components/integrations/AmbientSounds";
+import { DiscordPresenceEngine } from "./components/integrations/DiscordPresence";
 import { useAuthStore } from "./stores/authStore";
 import { useTimerStore } from "./stores/timerStore";
 import { useStatsStore } from "./stores/statsStore";
 import { useAppStore } from "./stores/appStore";
 import { useSettingsStore } from "./stores/settingsStore";
+import { initDeepLinkHandler } from "./services/deeplink";
 import type { SidebarTab } from "./types";
 
 export default function App() {
@@ -17,9 +19,10 @@ export default function App() {
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const setQuickCaptureOpen = useAppStore((s) => s.setQuickCaptureOpen);
 
-  // Initialize auth
+  // Initialize auth and deep link handler
   useEffect(() => {
     initialize();
+    initDeepLinkHandler();
   }, []);
 
   // Apply saved durations on load
@@ -109,6 +112,7 @@ export default function App() {
     <>
       <AppLayout />
       <AmbientSoundEngine />
+      <DiscordPresenceEngine />
       {showAuth && !user && <AuthView onClose={() => setShowAuth(false)} />}
     </>
   );

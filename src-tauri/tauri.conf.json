@@ -50,5 +50,11 @@
     "shortDescription": "Focus timer for deep work",
     "longDescription": "ZoneFlow is a focus timer app that helps you stay in the zone with Pomodoro-style sessions, task management, focus scoring, and collaborative focus rooms."
   },
-  "plugins": {}
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["zoneflow"]
+      }
+    }
+  }
 }

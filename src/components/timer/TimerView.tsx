@@ -4,6 +4,7 @@ import { useTaskStore } from "../../stores/taskStore";
 import { useAppStore } from "../../stores/appStore";
 import { TimerRing } from "./TimerRing";
 import { PresetPicker } from "./PresetPicker";
+import { SpotifyWidget } from "../integrations/SpotifyWidget";
 import { modeColor, modeLabel } from "../../lib/theme";
 import { Play, Pause, RotateCcw, SkipForward, Lightbulb } from "lucide-react";
 
@@ -195,6 +196,9 @@ export function TimerView() {
             />
           </div>
         </div>
+
+        {/* Spotify */}
+        <SpotifyWidget />
       </div>
     </div>
   );

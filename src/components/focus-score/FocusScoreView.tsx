@@ -1,10 +1,11 @@
 import { useEffect } from "react";
 import { useStatsStore } from "../../stores/statsStore";
 import { useAuthStore } from "../../stores/authStore";
-import { Target, TrendingUp, Zap, Flame, Coffee } from "lucide-react";
+import { getScoreLabel, getScoreTip } from "../../lib/constants";
+import { Target, TrendingUp, TrendingDown, Minus, Zap, Flame, Coffee } from "lucide-react";
 
 export function FocusScoreView() {
-  const { focusScore, dailyChallenges, weeklyChallenges, fetchStats } = useStatsStore();
+  const { focusScore, scoreTrend, dailyChallenges, weeklyChallenges, fetchStats, getWeakestFactor } = useStatsStore();
   const user = useAuthStore((s) => s.user);
 
   useEffect(() => {
@@ -21,6 +22,13 @@ export function FocusScoreView() {
 
   const scoreColor =
     focusScore.total >= 80 ? "#40FFB0" : focusScore.total >= 50 ? "#FFD93D" : "#FF6B6B";
+  const label = getScoreLabel(focusScore.total);
+  const weakest = getWeakestFactor();
+  const tip = getScoreTip(weakest);
+
+  const TrendIcon = scoreTrend === "rising" ? TrendingUp : scoreTrend === "falling" ? TrendingDown : Minus;
+  const trendColor = scoreTrend === "rising" ? "#40FFB0" : scoreTrend === "falling" ? "#FF6B6B" : "rgba(255,255,255,0.5)";
+  const trendLabel = scoreTrend === "rising" ? "Rising" : scoreTrend === "falling" ? "Falling" : "Stable";
 
   return (
     <div className="p-6 h-full overflow-y-auto">
@@ -28,7 +36,7 @@ export function FocusScoreView() {
         <h1 className="text-xl font-bold mb-6">Focus Score</h1>
 
         {/* Main score */}
-        <div className="flex items-center justify-center mb-8">
+        <div className="flex flex-col items-center mb-8">
           <div className="relative w-[160px] h-[160px]">
             <svg width={160} height={160} className="-rotate-90">
               <circle
@@ -59,6 +67,18 @@ export function FocusScoreView() {
               <span className="text-[10px] text-zf-text-secondary">/ 100</span>
             </div>
           </div>
+
+          {/* Label + Trend */}
+          <div className="flex items-center gap-3 mt-3">
+            <span className="text-sm font-medium" style={{ color: scoreColor }}>{label}</span>
+            <div className="flex items-center gap-1" style={{ color: trendColor }}>
+              <TrendIcon size={14} />
+              <span className="text-xs">{trendLabel}</span>
+            </div>
+          </div>
+
+          {/* Personalized tip */}
+          <p className="text-xs text-zf-text-secondary mt-2 text-center max-w-xs">{tip}</p>
         </div>
 
         {/* Score breakdown */}

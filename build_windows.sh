@@ -1,36 +1,93 @@
 #!/bin/bash
-# ZoneFlow Windows Build Script
-# Run on a Windows machine or Windows CI (GitHub Actions)
-
+# ============================================================================
+# ZoneFlow for Windows — Build Script
+# Matches the macOS build_macos.sh pattern
+# ============================================================================
 set -e
 
-echo "🔨 Building ZoneFlow for Windows..."
+APP_NAME="ZoneFlow"
+DIST_DIR="dist"
+CARGO_TOML="src-tauri/Cargo.toml"
 
-# Check prerequisites
-if ! command -v rustc &> /dev/null; then
-    echo "❌ Rust not found. Install from https://rustup.rs"
-    exit 1
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m'
+
+info()  { echo -e "${BLUE}[INFO]${NC}  $1"; }
+ok()    { echo -e "${GREEN}[OK]${NC}    $1"; }
+warn()  { echo -e "${YELLOW}[WARN]${NC}  $1"; }
+fail()  { echo -e "${RED}[FAIL]${NC}  $1"; exit 1; }
+
+# --- Extract version from Cargo.toml ---
+VERSION=$(grep '^version' "$CARGO_TOML" | head -1 | sed 's/.*"\(.*\)".*/\1/')
+if [ -z "$VERSION" ]; then
+    fail "Could not extract version from $CARGO_TOML"
+fi
+info "Building ${APP_NAME} v${VERSION}"
+
+# --- Preflight checks ---
+info "Checking prerequisites..."
+
+command -v node  >/dev/null 2>&1 || fail "Node.js not found. Install from https://nodejs.org"
+command -v npm   >/dev/null 2>&1 || fail "npm not found."
+command -v rustc >/dev/null 2>&1 || fail "Rust not found. Install from https://rustup.rs"
+command -v cargo >/dev/null 2>&1 || fail "Cargo not found."
+
+NODE_VER=$(node -v)
+RUST_VER=$(rustc --version | awk '{print $2}')
+ok "Node.js ${NODE_VER}"
+ok "Rust ${RUST_VER}"
+
+# --- Install dependencies ---
+info "Installing npm dependencies..."
+npm install --silent
+ok "Dependencies installed"
+
+# --- Build ---
+info "Building Tauri application (release)..."
+npm run tauri build 2>&1
+
+if [ $? -ne 0 ]; then
+    fail "Build failed"
 fi
 
-if ! command -v node &> /dev/null; then
-    echo "❌ Node.js not found. Install from https://nodejs.org"
-    exit 1
+# --- Collect artifacts into dist/ ---
+mkdir -p "$DIST_DIR"
+
+# Copy MSI if it exists
+MSI_FILE=$(find src-tauri/target/release/bundle/msi -name "*.msi" 2>/dev/null | head -1)
+if [ -n "$MSI_FILE" ]; then
+    MSI_NAME="${APP_NAME}-${VERSION}-Windows.msi"
+    cp "$MSI_FILE" "${DIST_DIR}/${MSI_NAME}"
+    ok "MSI: ${DIST_DIR}/${MSI_NAME}"
 fi
 
-# Install dependencies
-echo "📦 Installing dependencies..."
-npm install
+# Copy NSIS exe if it exists
+NSIS_FILE=$(find src-tauri/target/release/bundle/nsis -name "*.exe" 2>/dev/null | head -1)
+if [ -n "$NSIS_FILE" ]; then
+    NSIS_NAME="${APP_NAME}-${VERSION}-Windows-setup.exe"
+    cp "$NSIS_FILE" "${DIST_DIR}/${NSIS_NAME}"
+    ok "NSIS: ${DIST_DIR}/${NSIS_NAME}"
+fi
 
-# Build
-echo "🏗️ Building Tauri application..."
-npm run tauri build
+# Copy portable exe
+EXE_FILE="src-tauri/target/release/${APP_NAME}.exe"
+if [ -f "$EXE_FILE" ]; then
+    EXE_NAME="${APP_NAME}-${VERSION}-Windows.exe"
+    cp "$EXE_FILE" "${DIST_DIR}/${EXE_NAME}"
+    ok "EXE: ${DIST_DIR}/${EXE_NAME}"
+fi
 
 echo ""
-echo "✅ Build complete!"
+echo -e "${GREEN}============================================${NC}"
+echo -e "${GREEN}  Build complete: ${APP_NAME} v${VERSION}${NC}"
+echo -e "${GREEN}============================================${NC}"
 echo ""
-echo "📁 Installers:"
-echo "   MSI:  src-tauri/target/release/bundle/msi/"
-echo "   NSIS: src-tauri/target/release/bundle/nsis/"
+echo "Artifacts in ${DIST_DIR}/:"
+ls -lh "${DIST_DIR}/" 2>/dev/null
 echo ""
-echo "To upload to GitHub Releases:"
-echo "   gh release create v1.0.0 src-tauri/target/release/bundle/msi/*.msi --title 'ZoneFlow v1.0.0 for Windows'"
+echo "To create a GitHub release:"
+echo "  ./scripts/release.sh"

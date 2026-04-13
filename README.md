@@ -45,26 +45,65 @@ This is the Windows version of [ZoneFlow](https://zoneflow.co), sharing the same
 - [Rust](https://rustup.rs) (stable)
 - Windows 10/11 (for building the installer)
 
-## Development
+## Quick Start
 
 ```bash
-# Install dependencies
-npm install
+# First-time setup — installs deps, verifies tools, runs checks
+make setup
 
-# Run in dev mode (opens app with hot reload)
-npm run tauri dev
+# Start dev mode with hot reload
+make dev
 ```
 
-## Build
+## CLI / Scripts
+
+The project includes the same script pattern as the macOS app:
+
+| Command | What it does |
+|---------|-------------|
+| `make dev` | Start dev mode with hot reload |
+| `make build` | Build release installers (MSI + NSIS) into `dist/` |
+| `make release` | Build + version bump + git tag + push + GitHub release |
+| `make run` | Build and run the release binary |
+| `make check` | Run TypeScript + Rust type checks |
+| `make clean` | Remove all build artifacts |
+| `make setup` | First-time setup (install deps + verify tools) |
+
+Or use the scripts directly:
 
 ```bash
-# Build Windows installer (MSI + NSIS)
-npm run tauri build
+./install.sh dev        # Dev mode (default)
+./install.sh build      # Build release
+./install.sh run        # Build and run
+./install.sh check      # Type checks
+./install.sh clean      # Clean artifacts
+
+./build_windows.sh      # Full build with version extraction + dist/ output
+./scripts/release.sh    # Interactive release (version bump menu, git tag, gh release)
 ```
 
-Installers will be at:
-- `src-tauri/target/release/bundle/msi/ZoneFlow_1.0.0_x64_en-US.msi`
-- `src-tauri/target/release/bundle/nsis/ZoneFlow_1.0.0_x64-setup.exe`
+## Build Output
+
+After `make build`, installers are collected in `dist/`:
+
+```
+dist/
+  ZoneFlow-1.0.0-Windows.msi          # MSI installer
+  ZoneFlow-1.0.0-Windows-setup.exe    # NSIS installer
+  ZoneFlow-1.0.0-Windows.exe          # Portable executable
+```
+
+## Release
+
+`make release` (or `./scripts/release.sh`) runs an interactive flow:
+
+1. Preflight checks (git clean, tools installed)
+2. Version bump menu (patch / minor / major / custom / skip)
+3. Updates version in `Cargo.toml`, `tauri.conf.json`, `package.json`
+4. Builds release
+5. Commits version bump + creates annotated git tag
+6. Pushes to origin
+7. Creates GitHub Release with installers attached via `gh`
 
 ## CI/CD
 
@@ -116,6 +155,11 @@ src-tauri/
   src/
     lib.rs          System tray, Discord IPC, deep link handler
     main.rs         Entry point
+build_windows.sh    Build script (version extraction, dist/ output)
+install.sh          Local dev runner (dev/build/run/check/clean)
+scripts/
+  release.sh        Release automation (version bump, tag, gh release)
+Makefile            Convenience targets wrapping the scripts
 ```
 
 ## Design

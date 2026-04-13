@@ -104,7 +104,7 @@ cmd_check() {
 
 cmd_clean() {
     info "Cleaning build artifacts..."
-    rm -rf dist/
+    rm -rf release/
     rm -rf src-tauri/target/
     rm -rf node_modules/.vite/
     ok "Clean"

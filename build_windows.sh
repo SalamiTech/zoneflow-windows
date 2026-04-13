@@ -6,7 +6,7 @@
 set -e
 
 APP_NAME="ZoneFlow"
-DIST_DIR="dist"
+DIST_DIR="release"
 CARGO_TOML="src-tauri/Cargo.toml"
 
 # Colors
@@ -73,12 +73,20 @@ if [ -n "$NSIS_FILE" ]; then
     ok "NSIS: ${DIST_DIR}/${NSIS_NAME}"
 fi
 
-# Copy portable exe
+# Copy portable exe (Windows)
 EXE_FILE="src-tauri/target/release/${APP_NAME}.exe"
 if [ -f "$EXE_FILE" ]; then
     EXE_NAME="${APP_NAME}-${VERSION}-Windows.exe"
     cp "$EXE_FILE" "${DIST_DIR}/${EXE_NAME}"
     ok "EXE: ${DIST_DIR}/${EXE_NAME}"
+fi
+
+# Copy DMG if it exists (macOS build)
+DMG_FILE=$(find src-tauri/target/release/bundle/dmg -name "*.dmg" 2>/dev/null | head -1)
+if [ -n "$DMG_FILE" ]; then
+    DMG_NAME="${APP_NAME}-${VERSION}-macOS.dmg"
+    cp "$DMG_FILE" "${DIST_DIR}/${DMG_NAME}"
+    ok "DMG: ${DIST_DIR}/${DMG_NAME}"
 fi
 
 echo ""

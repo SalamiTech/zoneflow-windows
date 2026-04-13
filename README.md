@@ -84,13 +84,13 @@ Or use the scripts directly:
 
 ## Build Output
 
-After `make build`, installers are collected in `dist/`:
+After `make build`, installers are collected in `release/`:
 
 ```
-dist/
-  ZoneFlow-1.0.0-Windows.msi          # MSI installer
-  ZoneFlow-1.0.0-Windows-setup.exe    # NSIS installer
-  ZoneFlow-1.0.0-Windows.exe          # Portable executable
+release/
+  ZoneFlow-1.0.0-Windows.msi          # MSI installer (Windows build)
+  ZoneFlow-1.0.0-Windows-setup.exe    # NSIS installer (Windows build)
+  ZoneFlow-1.0.0-macOS.dmg            # DMG installer (macOS build)
 ```
 
 ## Release

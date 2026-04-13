@@ -10,7 +10,7 @@ APP_NAME="ZoneFlow"
 CARGO_TOML="src-tauri/Cargo.toml"
 TAURI_CONF="src-tauri/tauri.conf.json"
 PKG_JSON="package.json"
-DIST_DIR="dist"
+DIST_DIR="release"
 REPO="SalamiTech/zoneflow-windows"
 
 # Colors
@@ -99,12 +99,13 @@ fi
 info "Building release..."
 bash build_windows.sh
 
-# --- Check dist artifacts ---
+# --- Check artifacts ---
 MSI_FILE=$(find "${DIST_DIR}" -name "*.msi" 2>/dev/null | head -1)
 NSIS_FILE=$(find "${DIST_DIR}" -name "*-setup.exe" 2>/dev/null | head -1)
 EXE_FILE=$(find "${DIST_DIR}" -name "*.exe" ! -name "*-setup.exe" 2>/dev/null | head -1)
+DMG_FILE=$(find "${DIST_DIR}" -name "*.dmg" 2>/dev/null | head -1)
 
-if [ -z "$MSI_FILE" ] && [ -z "$NSIS_FILE" ] && [ -z "$EXE_FILE" ]; then
+if [ -z "$MSI_FILE" ] && [ -z "$NSIS_FILE" ] && [ -z "$EXE_FILE" ] && [ -z "$DMG_FILE" ]; then
     fail "No build artifacts found in ${DIST_DIR}/"
 fi
 
@@ -113,6 +114,7 @@ info "Build artifacts:"
 [ -n "$MSI_FILE" ]  && echo "  MSI:  $MSI_FILE ($(du -h "$MSI_FILE" | cut -f1))"
 [ -n "$NSIS_FILE" ] && echo "  NSIS: $NSIS_FILE ($(du -h "$NSIS_FILE" | cut -f1))"
 [ -n "$EXE_FILE" ]  && echo "  EXE:  $EXE_FILE ($(du -h "$EXE_FILE" | cut -f1))"
+[ -n "$DMG_FILE" ]  && echo "  DMG:  $DMG_FILE ($(du -h "$DMG_FILE" | cut -f1))"
 echo ""
 
 # --- Git commit, tag, push ---
@@ -143,6 +145,7 @@ RELEASE_ASSETS=""
 [ -n "$MSI_FILE" ]  && RELEASE_ASSETS="${RELEASE_ASSETS} ${MSI_FILE}"
 [ -n "$NSIS_FILE" ] && RELEASE_ASSETS="${RELEASE_ASSETS} ${NSIS_FILE}"
 [ -n "$EXE_FILE" ]  && RELEASE_ASSETS="${RELEASE_ASSETS} ${EXE_FILE}"
+[ -n "$DMG_FILE" ]  && RELEASE_ASSETS="${RELEASE_ASSETS} ${DMG_FILE}"
 
 gh release create "$TAG" \
     --repo "$REPO" \

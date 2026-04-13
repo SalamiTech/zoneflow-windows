@@ -16,7 +16,7 @@ interface TaskStoreState {
   toggleTask: (id: string) => Promise<void>;
   deleteTask: (id: string) => Promise<void>;
   updateTask: (id: string, text: string) => Promise<void>;
-  reorderTasks: (tasks: Task[]) => void;
+  reorderTasks: (orderedTaskIds: string[]) => Promise<void>;
 
   // Ideas
   fetchIdeas: () => Promise<void>;
@@ -96,7 +96,33 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     });
   },
 
-  reorderTasks: (tasks) => set({ tasks }),
+  reorderTasks: async (orderedTaskIds) => {
+    const tasksById = new Map(get().tasks.map((task) => [task.id, task]));
+    const normalized = orderedTaskIds
+      .map((id, index) => {
+        const task = tasksById.get(id);
+        if (!task) return null;
+        return { ...task, sort_order: index };
+      })
+      .filter((task): task is Task => task !== null);
+
+    if (normalized.length === 0) return;
+
+    const included = new Set(normalized.map((task) => task.id));
+    const remaining = get().tasks
+      .filter((task) => !included.has(task.id))
+      .sort((a, b) => a.sort_order - b.sort_order)
+      .map((task, index) => ({ ...task, sort_order: normalized.length + index }));
+
+    const merged = [...normalized, ...remaining].sort((a, b) => a.sort_order - b.sort_order);
+    set({ tasks: merged });
+
+    await Promise.all(
+      normalized.map((task) =>
+        supabase.from("tasks").update({ sort_order: task.sort_order }).eq("id", task.id)
+      )
+    );
+  },
 
   fetchIdeas: async () => {
     const user = useAuthStore.getState().user;

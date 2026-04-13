@@ -12,13 +12,14 @@ const STORAGE_KEY = "zoneflow-settings";
 function loadSettings(): AppSettings {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) return JSON.parse(saved);
+    if (saved) return { ...getDefaults(), ...(JSON.parse(saved) as Partial<AppSettings>) };
   } catch { /* ignore */ }
   return getDefaults();
 }
 
 function getDefaults(): AppSettings {
   return {
+    theme: "system",
     focusDuration: DEFAULT_FOCUS_DURATION,
     breakDuration: DEFAULT_BREAK_DURATION,
     longBreakDuration: DEFAULT_LONG_BREAK_DURATION,
@@ -29,13 +30,29 @@ function getDefaults(): AppSettings {
     showSystemTray: true,
     autoStartOnLogin: false,
     spotifyEnabled: false,
+    spotifyClientId: "",
+    spotifyDefaultPlaylistUri: "",
     discordEnabled: false,
+    calendarEnabled: false,
+    calendarAccessGranted: false,
+    calendarProvider: "local",
+    calendarName: "",
+    calendarAccessToken: "",
     ambientSoundEnabled: false,
     ambientSound: "rain",
     ambientVolume: 0.5,
+    focusShieldEnabled: true,
+    shieldAutoDnd: true,
+    shieldDistractionTracking: true,
+    shieldBreakEnforcement: true,
+    shieldFocusGate: true,
+    shieldStrictMode: false,
     notionToken: "",
+    notionDatabaseId: "",
     githubToken: "",
+    githubIssueUrl: "",
     linearToken: "",
+    linearIssueUrl: "",
   };
 }
 

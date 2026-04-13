@@ -1,18 +1,20 @@
 import { useState } from "react";
 import { useAuthStore } from "../../stores/authStore";
-import { Mail, Lock, User, LogIn, UserPlus } from "lucide-react";
+import { Mail, Lock, User, LogIn, UserPlus, Brain, Sparkles } from "lucide-react";
 
 export function AuthView({ onClose }: { onClose: () => void }) {
-  const { signIn, signUp, loading } = useAuthStore();
+  const { signIn, signUp, requestPasswordReset, loading } = useAuthStore();
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setNotice("");
 
     if (mode === "signin") {
       const result = await signIn(email, password);
@@ -29,12 +31,36 @@ export function AuthView({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const handleForgotPassword = async () => {
+    setError("");
+    setNotice("");
+    if (!email.trim()) {
+      setError("Enter your email first, then tap forgot password.");
+      return;
+    }
+    const result = await requestPasswordReset(email.trim());
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
+    setNotice("Password reset link sent. Check your inbox.");
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
       <div className="bg-zf-surface border border-zf-divider rounded-xl p-8 w-[400px] shadow-2xl">
-        <h2 className="text-lg font-bold text-center mb-6">
+        <div className="flex flex-col items-center mb-6">
+          <div className="w-14 h-14 rounded-2xl bg-zf-surface-light border border-zf-divider flex items-center justify-center mb-3">
+            <Brain size={28} className="text-zf-accent" />
+          </div>
+          <div className="flex items-center gap-1.5 mb-2">
+            <span className="text-xl font-bold tracking-wide">ZoneFlow</span>
+            <Sparkles size={14} className="text-zf-warning" />
+          </div>
+          <h2 className="text-lg font-bold text-center">
           {mode === "signin" ? "Welcome Back" : "Create Account"}
-        </h2>
+          </h2>
+        </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === "signup" && (
@@ -78,6 +104,9 @@ export function AuthView({ onClose }: { onClose: () => void }) {
           {error && (
             <p className="text-xs text-zf-danger text-center">{error}</p>
           )}
+          {notice && (
+            <p className="text-xs text-zf-break text-center">{notice}</p>
+          )}
 
           <button
             type="submit"
@@ -98,11 +127,23 @@ export function AuthView({ onClose }: { onClose: () => void }) {
           </button>
         </form>
 
+        {mode === "signin" && (
+          <div className="mt-3 text-center">
+            <button
+              onClick={handleForgotPassword}
+              className="text-xs text-zf-text-secondary hover:text-zf-accent"
+            >
+              Forgot password?
+            </button>
+          </div>
+        )}
+
         <div className="mt-4 text-center">
           <button
             onClick={() => {
               setMode(mode === "signin" ? "signup" : "signin");
               setError("");
+              setNotice("");
             }}
             className="text-xs text-zf-text-secondary hover:text-zf-accent"
           >

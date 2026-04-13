@@ -12,6 +12,7 @@ interface AuthState {
   initialize: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signUp: (email: string, password: string, displayName: string) => Promise<{ error: string | null }>;
+  requestPasswordReset: (email: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
   fetchProfile: () => Promise<void>;
   updateProfile: (updates: Partial<Profile>) => Promise<void>;
@@ -60,6 +61,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     set({ loading: false });
     return { error: null };
+  },
+
+  requestPasswordReset: async (email) => {
+    set({ loading: true });
+    const { error } = await supabase.auth.resetPasswordForEmail(email);
+    set({ loading: false });
+    return { error: error?.message ?? null };
   },
 
   signOut: async () => {

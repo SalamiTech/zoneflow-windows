@@ -17,6 +17,15 @@
   --font-mono: "SF Mono", "Cascadia Code", "Fira Code", "JetBrains Mono", ui-monospace, monospace;
 }
 
+[data-zf-theme="light"] {
+  --color-zf-bg: #F6F8FC;
+  --color-zf-surface: #FFFFFF;
+  --color-zf-surface-light: #EEF2F8;
+  --color-zf-text: #111827;
+  --color-zf-text-secondary: rgba(17, 24, 39, 0.58);
+  --color-zf-divider: rgba(17, 24, 39, 0.08);
+}
+
 * {
   margin: 0;
   padding: 0;
@@ -31,8 +40,8 @@ html, body, #root {
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-  background-color: #07090F;
-  color: #FFFFFF;
+  background-color: var(--color-zf-bg);
+  color: var(--color-zf-text);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   user-select: none;

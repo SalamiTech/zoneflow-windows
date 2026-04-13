@@ -113,6 +113,23 @@ export interface RoomMember {
   profile?: Profile;
 }
 
+export type RoomSpotifyAction =
+  | "snapshot"
+  | "play"
+  | "pause"
+  | "skip"
+  | "playlist"
+  | "test";
+
+export interface RoomSpotifySignal {
+  action: RoomSpotifyAction;
+  byUserId: string;
+  sentAt: string;
+  nonce: number;
+  playlistUri?: string;
+  track?: SpotifyTrack | null;
+}
+
 // Idea (Quick Capture)
 export interface Idea {
   id: string;
@@ -170,6 +187,7 @@ export type SidebarTab =
 
 // Settings
 export interface AppSettings {
+  theme: "system" | "light" | "dark";
   focusDuration: number;
   breakDuration: number;
   longBreakDuration: number;
@@ -180,13 +198,45 @@ export interface AppSettings {
   showSystemTray: boolean;
   autoStartOnLogin: boolean;
   spotifyEnabled: boolean;
+  spotifyClientId: string;
+  spotifyDefaultPlaylistUri: string;
   discordEnabled: boolean;
+  calendarEnabled: boolean;
+  calendarAccessGranted: boolean;
+  calendarProvider: "google" | "outlook" | "local";
+  calendarName: string;
+  calendarAccessToken: string;
   ambientSoundEnabled: boolean;
   ambientSound: string;
   ambientVolume: number;
+  focusShieldEnabled: boolean;
+  shieldAutoDnd: boolean;
+  shieldDistractionTracking: boolean;
+  shieldBreakEnforcement: boolean;
+  shieldFocusGate: boolean;
+  shieldStrictMode: boolean;
   notionToken: string;
+  notionDatabaseId: string;
   githubToken: string;
+  githubIssueUrl: string;
   linearToken: string;
+  linearIssueUrl: string;
+}
+
+export type AlertSource = "manual" | "calendar";
+
+export interface Alert {
+  id: string;
+  title: string;
+  startHour: number;
+  startMinute: number;
+  endHour: number;
+  endMinute: number;
+  enabled: boolean;
+  source: AlertSource;
+  scheduledDate?: string;
+  externalId?: string;
+  createdAt: string;
 }
 
 // Spotify

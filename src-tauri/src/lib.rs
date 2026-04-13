@@ -3,13 +3,21 @@
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    Emitter,
     Manager,
+    PhysicalPosition, Position,
 };
+use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "windows")]
 use std::io::{Read, Write};
 #[cfg(target_os = "windows")]
 use std::sync::Mutex;
+#[cfg(target_os = "windows")]
+use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
+#[cfg(target_os = "windows")]
+use winreg::RegKey;
 
 // --- Tray ---
 
@@ -17,6 +25,330 @@ use std::sync::Mutex;
 fn set_tray_title(app: tauri::AppHandle, title: String) {
     if let Some(tray) = app.tray_by_id("main-tray") {
         let _ = tray.set_tooltip(Some(&title));
+    }
+}
+
+fn position_tray_popover(window: &WebviewWindow) {
+    if let Ok(Some(monitor)) = window.primary_monitor() {
+        let monitor_size = monitor.size();
+        let x = monitor_size.width.saturating_sub(380) as i32;
+        let y = 24i32;
+        let _ = window.set_position(Position::Physical(PhysicalPosition { x, y }));
+    }
+}
+
+fn show_tray_popover(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("tray-popover") {
+        position_tray_popover(&window);
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn hide_tray_popover(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("tray-popover") {
+        let _ = window.hide();
+    }
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
+    hide_tray_popover(app);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
+fn open_main_window(app: tauri::AppHandle) {
+    show_main_window(&app);
+}
+
+#[tauri::command]
+fn close_tray_popover(app: tauri::AppHandle) {
+    hide_tray_popover(&app);
+}
+
+#[tauri::command]
+fn emit_tray_action(app: tauri::AppHandle, action: String) {
+    let _ = app.emit("tray-action", action);
+}
+
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TrayMenuPayload {
+    greeting: String,
+    date_label: String,
+    timer_label: String,
+    timer_running: bool,
+    timer_mode: String,
+    timer_display: String,
+    timer_progress: f64,
+    task_lines: Vec<String>,
+    remaining_task_count: u32,
+    sessions: u32,
+    focus_minutes: u32,
+    tasks_done: u32,
+    alert_lines: Vec<String>,
+}
+
+#[tauri::command]
+fn update_tray_menu(app: tauri::AppHandle, payload: TrayMenuPayload) -> Result<(), String> {
+    let Some(tray) = app.tray_by_id("main-tray") else {
+        return Err("tray unavailable".to_string());
+    };
+
+    let header = MenuItem::with_id(
+        &app,
+        "header",
+        format!("{} • {}", payload.greeting, payload.date_label),
+        false,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let timer = MenuItem::with_id(&app, "timer_display", payload.timer_label, false, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let start_pause = MenuItem::with_id(
+        &app,
+        "start_pause",
+        if payload.timer_running { "Pause Timer" } else { "Start / Resume Timer" },
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let reset =
+        MenuItem::with_id(&app, "reset", "Reset Timer", true, None::<&str>).map_err(|e| e.to_string())?;
+    let skip =
+        MenuItem::with_id(&app, "skip", "Skip Mode", true, None::<&str>).map_err(|e| e.to_string())?;
+    let open_timer =
+        MenuItem::with_id(&app, "open_timer", "Open Timer", true, None::<&str>).map_err(|e| e.to_string())?;
+    let open_tasks =
+        MenuItem::with_id(&app, "open_tasks", "Open Tasks", true, None::<&str>).map_err(|e| e.to_string())?;
+    let quick_capture = MenuItem::with_id(
+        &app,
+        "quick_capture",
+        "Quick Add Task",
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let tasks_heading =
+        MenuItem::with_id(&app, "tasks_heading", "Today's Tasks", false, None::<&str>).map_err(|e| e.to_string())?;
+    let task1 = MenuItem::with_id(
+        &app,
+        "task_1",
+        payload
+            .task_lines
+            .get(0)
+            .cloned()
+            .unwrap_or_else(|| "No pending tasks".to_string()),
+        false,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let task2 = MenuItem::with_id(
+        &app,
+        "task_2",
+        payload.task_lines.get(1).cloned().unwrap_or_else(|| " ".to_string()),
+        false,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let task3 = MenuItem::with_id(
+        &app,
+        "task_3",
+        payload.task_lines.get(2).cloned().unwrap_or_else(|| " ".to_string()),
+        false,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let task4 = MenuItem::with_id(
+        &app,
+        "task_4",
+        payload.task_lines.get(3).cloned().unwrap_or_else(|| " ".to_string()),
+        false,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let task5 = MenuItem::with_id(
+        &app,
+        "task_5",
+        payload.task_lines.get(4).cloned().unwrap_or_else(|| " ".to_string()),
+        false,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let tasks_more = MenuItem::with_id(
+        &app,
+        "tasks_more",
+        if payload.remaining_task_count > 0 {
+            format!("+ {} more", payload.remaining_task_count)
+        } else {
+            " ".to_string()
+        },
+        false,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let stats = MenuItem::with_id(
+        &app,
+        "stats_row",
+        format!(
+            "Sessions {} • Focus {}m • Done {}",
+            payload.sessions, payload.focus_minutes, payload.tasks_done
+        ),
+        false,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let alerts_heading =
+        MenuItem::with_id(&app, "alerts_heading", "Alerts", false, None::<&str>).map_err(|e| e.to_string())?;
+    let alert1 = MenuItem::with_id(
+        &app,
+        "alert_1",
+        payload
+            .alert_lines
+            .get(0)
+            .cloned()
+            .unwrap_or_else(|| "No live alerts".to_string()),
+        false,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let alert2 = MenuItem::with_id(
+        &app,
+        "alert_2",
+        payload.alert_lines.get(1).cloned().unwrap_or_else(|| " ".to_string()),
+        false,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let alert3 = MenuItem::with_id(
+        &app,
+        "alert_3",
+        payload.alert_lines.get(2).cloned().unwrap_or_else(|| " ".to_string()),
+        false,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let alert4 = MenuItem::with_id(
+        &app,
+        "alert_4",
+        payload.alert_lines.get(3).cloned().unwrap_or_else(|| " ".to_string()),
+        false,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let show = MenuItem::with_id(&app, "show", "Show ZoneFlow", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let quit = MenuItem::with_id(&app, "quit", "Quit", true, None::<&str>).map_err(|e| e.to_string())?;
+
+    let menu = Menu::with_items(
+        &app,
+        &[
+            &header,
+            &timer,
+            &start_pause,
+            &reset,
+            &skip,
+            &open_timer,
+            &open_tasks,
+            &quick_capture,
+            &tasks_heading,
+            &task1,
+            &task2,
+            &task3,
+            &task4,
+            &task5,
+            &tasks_more,
+            &stats,
+            &alerts_heading,
+            &alert1,
+            &alert2,
+            &alert3,
+            &alert4,
+            &show,
+            &quit,
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+
+    tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn set_focus_assist(enabled: bool) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        // Windows "Do Not Disturb" / notification master toggle.
+        // 0 = disable toasts (quiet), 1 = enable toasts.
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(settings) = hkcu.open_subkey_with_flags(
+            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings",
+            KEY_READ | KEY_WRITE,
+        ) {
+            let value = if enabled { 0u32 } else { 1u32 };
+            settings
+                .set_value("NOC_GLOBAL_SETTING_TOASTS_ENABLED", &value)
+                .is_ok()
+        } else {
+            false
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = enabled;
+        false
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FocusAssistState {
+    supported: bool,
+    enabled: bool,
+}
+
+#[tauri::command]
+fn get_focus_assist_state() -> FocusAssistState {
+    #[cfg(target_os = "windows")]
+    {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(settings) = hkcu.open_subkey_with_flags(
+            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings",
+            KEY_READ,
+        ) {
+            let toasts_enabled = settings
+                .get_value::<u32, _>("NOC_GLOBAL_SETTING_TOASTS_ENABLED")
+                .unwrap_or(1);
+            // Focus Assist enabled when toasts are disabled.
+            FocusAssistState {
+                supported: true,
+                enabled: toasts_enabled == 0,
+            }
+        } else {
+            FocusAssistState {
+                supported: false,
+                enabled: false,
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        FocusAssistState {
+            supported: false,
+            enabled: false,
+        }
     }
 }
 
@@ -150,6 +482,28 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_store::Builder::default().build())
         .setup(|app| {
+            // Hidden tray popover window (toggles on tray click)
+            let tray_window = WebviewWindowBuilder::new(
+                app,
+                "tray-popover",
+                WebviewUrl::App("index.html?tray=1".into()),
+            )
+            .title("ZoneFlow Tray")
+            .visible(false)
+            .decorations(false)
+            .always_on_top(true)
+            .resizable(false)
+            .skip_taskbar(true)
+            .inner_size(360.0, 560.0)
+            .build()?;
+
+            let tray_window_clone = tray_window.clone();
+            tray_window.on_window_event(move |event| {
+                if matches!(event, WindowEvent::Focused(false)) {
+                    let _ = tray_window_clone.hide();
+                }
+            });
+
             // Build tray menu
             let show = MenuItem::with_id(app, "show", "Show ZoneFlow", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
@@ -162,13 +516,28 @@ pub fn run() {
                 .tooltip("ZoneFlow")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
+                        show_main_window(&app);
                     }
                     "quit" => {
                         app.exit(0);
+                    }
+                    "start_pause" => {
+                        let _ = app.emit("tray-action", "start_pause");
+                    }
+                    "reset" => {
+                        let _ = app.emit("tray-action", "reset");
+                    }
+                    "skip" => {
+                        let _ = app.emit("tray-action", "skip");
+                    }
+                    "open_timer" => {
+                        let _ = app.emit("tray-action", "open_timer");
+                    }
+                    "open_tasks" => {
+                        let _ = app.emit("tray-action", "open_tasks");
+                    }
+                    "quick_capture" => {
+                        let _ = app.emit("tray-action", "quick_capture");
                     }
                     _ => {}
                 })
@@ -180,9 +549,13 @@ pub fn run() {
                     } = event
                     {
                         let app = tray.app_handle();
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
+                        if let Some(window) = app.get_webview_window("tray-popover") {
+                            let visible = window.is_visible().unwrap_or(false);
+                            if visible {
+                                let _ = window.hide();
+                            } else {
+                                show_tray_popover(&app);
+                            }
                         }
                     }
                 })
@@ -192,6 +565,13 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             set_tray_title,
+            update_tray_menu,
+            set_focus_assist,
+            get_focus_assist_state,
+            open_main_window,
+            close_tray_popover,
+            emit_tray_action,
+            quit_app,
             discord_connect,
             discord_disconnect,
             discord_set_activity,

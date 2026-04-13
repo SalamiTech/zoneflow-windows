@@ -3,21 +3,34 @@ import { AppLayout } from "./components/layout/AppLayout";
 import { AuthView } from "./components/auth/AuthView";
 import { AmbientSoundEngine } from "./components/integrations/AmbientSounds";
 import { DiscordPresenceEngine } from "./components/integrations/DiscordPresence";
+import { FocusShieldEngine } from "./components/integrations/FocusShield";
+import { AlertsEngine } from "./components/integrations/AlertsEngine";
+import { TraySyncEngine } from "./components/integrations/TraySync";
+import { FocusGateOverlay } from "./components/focus-shield/FocusGateOverlay";
+import { TrayPopoverWindow } from "./components/tray/TrayPopoverWindow";
 import { useAuthStore } from "./stores/authStore";
 import { useTimerStore } from "./stores/timerStore";
 import { useStatsStore } from "./stores/statsStore";
 import { useAppStore } from "./stores/appStore";
 import { useSettingsStore } from "./stores/settingsStore";
+import { useTaskStore } from "./stores/taskStore";
 import { initDeepLinkHandler } from "./services/deeplink";
 import type { SidebarTab } from "./types";
 
 export default function App() {
+  const isTrayMode = new URLSearchParams(window.location.search).get("tray") === "1";
   const { initialize, initialized, user } = useAuthStore();
   const [showAuth, setShowAuth] = useState(false);
   const settings = useSettingsStore((s) => s.settings);
   const setDurations = useTimerStore((s) => s.setDurations);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const setQuickCaptureOpen = useAppStore((s) => s.setQuickCaptureOpen);
+  const fetchTasks = useTaskStore((s) => s.fetchTasks);
+  const fetchWorkspaces = useTaskStore((s) => s.fetchWorkspaces);
+
+  if (isTrayMode) {
+    return <TrayPopoverWindow />;
+  }
 
   // Initialize auth and deep link handler
   useEffect(() => {
@@ -30,12 +43,39 @@ export default function App() {
     setDurations(settings.focusDuration, settings.breakDuration, settings.longBreakDuration);
   }, []);
 
+  // Apply theme
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(prefers-color-scheme: light)");
+    const applyTheme = () => {
+      const resolvedTheme =
+        settings.theme === "system" ? (mediaQuery.matches ? "light" : "dark") : settings.theme;
+      document.documentElement.setAttribute("data-zf-theme", resolvedTheme);
+    };
+
+    applyTheme();
+
+    if (settings.theme === "system") {
+      mediaQuery.addEventListener("change", applyTheme);
+      return () => mediaQuery.removeEventListener("change", applyTheme);
+    }
+
+    return undefined;
+  }, [settings.theme]);
+
   // Show auth if not signed in on first load
   useEffect(() => {
     if (initialized && !user) {
       setShowAuth(true);
     }
   }, [initialized]);
+
+  // Prefetch task/workspace data for tray and timer side panels
+  useEffect(() => {
+    if (user) {
+      fetchTasks();
+      fetchWorkspaces();
+    }
+  }, [user, fetchTasks, fetchWorkspaces]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -100,6 +140,45 @@ export default function App() {
     return unsub;
   }, []);
 
+  // Tray action bridge from Rust menu events
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+
+    import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<string>("tray-action", (event) => {
+          const action = event.payload;
+          const timerStore = useTimerStore.getState();
+          if (action === "start_pause") {
+            if (timerStore.state === "idle") timerStore.start();
+            else if (timerStore.state === "running") timerStore.pause();
+            else timerStore.resume();
+          } else if (action === "reset") {
+            timerStore.reset();
+          } else if (action === "skip") {
+            timerStore.skip();
+          } else if (action === "open_timer") {
+            setActiveTab("timer");
+          } else if (action === "open_tasks") {
+            setActiveTab("tasks");
+          } else if (action === "quick_capture") {
+            setActiveTab("tasks");
+            setQuickCaptureOpen(true);
+          }
+        })
+      )
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {
+        // Tauri event API unavailable in web mode.
+      });
+
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
   if (!initialized) {
     return (
       <div className="flex items-center justify-center h-full bg-zf-bg">
@@ -113,6 +192,10 @@ export default function App() {
       <AppLayout />
       <AmbientSoundEngine />
       <DiscordPresenceEngine />
+      <FocusShieldEngine />
+      <AlertsEngine />
+      <TraySyncEngine />
+      <FocusGateOverlay />
       {showAuth && !user && <AuthView onClose={() => setShowAuth(false)} />}
     </>
   );

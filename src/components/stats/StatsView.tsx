@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useStatsStore } from "../../stores/statsStore";
 import { useAuthStore } from "../../stores/authStore";
+import { useFocusShieldStore } from "../../stores/focusShieldStore";
 import { BarChart3, Flame, Clock, CheckCircle } from "lucide-react";
 import {
   BarChart,
@@ -17,6 +18,9 @@ export function StatsView() {
   const { fetchStats, getLast7Days, currentStreak, longestStreak, totalFocusMinutes, totalSessions, loading } =
     useStatsStore();
   const user = useAuthStore((s) => s.user);
+  const avgShieldScore = useFocusShieldStore((s) => s.avgScore());
+  const totalDistractions = useFocusShieldStore((s) => s.totalDistractions());
+  const topApps = useFocusShieldStore((s) => s.topDistractingApps());
 
   useEffect(() => {
     if (user) fetchStats();
@@ -115,6 +119,35 @@ export function StatsView() {
           </div>
         </div>
 
+        {/* Focus Shield trends */}
+        <div className="mt-6 bg-zf-surface rounded-xl p-6">
+          <h3 className="text-[10px] font-bold tracking-widest text-zf-text-secondary mb-4">
+            FOCUS SHIELD TRENDS
+          </h3>
+          <div className="grid grid-cols-2 gap-3">
+            <TrendCard label="Avg Score" value={avgShieldScore.toString()} color="#4F8CFF" />
+            <TrendCard
+              label="Distractions (7d)"
+              value={totalDistractions.toString()}
+              color="#FF9F43"
+            />
+            <TrendCard
+              label="Top Apps"
+              value={topApps.slice(0, 2).map((app) => app.name).join(", ") || "None"}
+              color="#40FFB0"
+            />
+            <TrendCard
+              label="Tips"
+              value={
+                totalDistractions > 8
+                  ? "Enable stricter focus gate and shorter sessions"
+                  : "Current focus hygiene is strong"
+              }
+              color="#C77DFF"
+            />
+          </div>
+        </div>
+
         {/* Daily breakdown */}
         <div className="mt-6 bg-zf-surface rounded-xl p-6">
           <h3 className="text-[10px] font-bold tracking-widest text-zf-text-secondary mb-4">
@@ -162,6 +195,25 @@ function SummaryCard({
         {value}
       </div>
       <div className="text-[10px] text-zf-text-secondary mt-1">{label}</div>
+    </div>
+  );
+}
+
+function TrendCard({
+  label,
+  value,
+  color,
+}: {
+  label: string;
+  value: string;
+  color: string;
+}) {
+  return (
+    <div className="bg-zf-surface-light rounded-lg p-3">
+      <div className="text-[10px] text-zf-text-secondary mb-1">{label}</div>
+      <div className="text-sm font-medium" style={{ color }}>
+        {value}
+      </div>
     </div>
   );
 }

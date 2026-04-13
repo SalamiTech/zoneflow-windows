@@ -2,10 +2,32 @@ import { useEffect } from "react";
 import { useStatsStore } from "../../stores/statsStore";
 import { useAuthStore } from "../../stores/authStore";
 import { getScoreLabel, getScoreTip } from "../../lib/constants";
-import { Target, TrendingUp, TrendingDown, Minus, Zap, Flame, Coffee } from "lucide-react";
+import {
+  Target,
+  TrendingUp,
+  TrendingDown,
+  Minus,
+  Zap,
+  Flame,
+  Coffee,
+  Trophy,
+  CalendarDays,
+  CalendarRange,
+  Sparkles,
+  CheckCircle2,
+} from "lucide-react";
 
 export function FocusScoreView() {
-  const { focusScore, scoreTrend, dailyChallenges, weeklyChallenges, fetchStats, getWeakestFactor } = useStatsStore();
+  const {
+    focusScore,
+    scoreTrend,
+    dailyChallenges,
+    weeklyChallenges,
+    badges,
+    totalSessions,
+    fetchStats,
+    getWeakestFactor,
+  } = useStatsStore();
   const user = useAuthStore((s) => s.user);
 
   useEffect(() => {
@@ -29,11 +51,31 @@ export function FocusScoreView() {
   const TrendIcon = scoreTrend === "rising" ? TrendingUp : scoreTrend === "falling" ? TrendingDown : Minus;
   const trendColor = scoreTrend === "rising" ? "#40FFB0" : scoreTrend === "falling" ? "#FF6B6B" : "rgba(255,255,255,0.5)";
   const trendLabel = scoreTrend === "rising" ? "Rising" : scoreTrend === "falling" ? "Falling" : "Stable";
+  const recentEarnedBadges = [...badges]
+    .filter((badge) => badge.earned)
+    .sort((a, b) => {
+      const aDate = a.earned_at ? new Date(a.earned_at).getTime() : 0;
+      const bDate = b.earned_at ? new Date(b.earned_at).getTime() : 0;
+      return bDate - aDate;
+    })
+    .slice(0, 6);
 
   return (
     <div className="p-6 h-full overflow-y-auto">
       <div className="max-w-2xl mx-auto">
         <h1 className="text-xl font-bold mb-6">Focus Score</h1>
+
+        {totalSessions === 0 && (
+          <div className="mb-6 bg-zf-surface rounded-xl p-4 border border-zf-divider">
+            <div className="flex items-center gap-2 text-zf-accent mb-2">
+              <Sparkles size={16} />
+              <span className="text-sm font-semibold">Welcome to Focus Score</span>
+            </div>
+            <p className="text-xs text-zf-text-secondary">
+              Complete your first session to generate personalized insights and challenge progress.
+            </p>
+          </div>
+        )}
 
         {/* Main score */}
         <div className="flex flex-col items-center mb-8">
@@ -64,7 +106,7 @@ export function FocusScoreView() {
               <span className="text-4xl font-bold font-mono" style={{ color: scoreColor }}>
                 {focusScore.total}
               </span>
-              <span className="text-[10px] text-zf-text-secondary">/ 100</span>
+              <span className="text-[10px] tracking-widest text-zf-text-secondary">FOCUS SCORE</span>
             </div>
           </div>
 
@@ -103,7 +145,7 @@ export function FocusScoreView() {
             </h3>
             <div className="space-y-3">
               {dailyChallenges.map((c) => (
-                <ChallengeItem key={c.id} challenge={c} />
+                <ChallengeItem key={c.id} challenge={c} period="Daily" />
               ))}
               {dailyChallenges.length === 0 && (
                 <p className="text-sm text-zf-text-secondary">No challenges today</p>
@@ -116,13 +158,36 @@ export function FocusScoreView() {
             </h3>
             <div className="space-y-3">
               {weeklyChallenges.map((c) => (
-                <ChallengeItem key={c.id} challenge={c} />
+                <ChallengeItem key={c.id} challenge={c} period="Weekly" />
               ))}
               {weeklyChallenges.length === 0 && (
                 <p className="text-sm text-zf-text-secondary">No challenges this week</p>
               )}
             </div>
           </div>
+        </div>
+
+        <div className="bg-zf-surface rounded-xl p-6 mt-6">
+          <h3 className="text-[10px] font-bold tracking-widest text-zf-text-secondary mb-4">
+            RECENT BADGES
+          </h3>
+          {recentEarnedBadges.length === 0 ? (
+            <p className="text-sm text-zf-text-secondary">
+              Keep going. Your first badges will show up here.
+            </p>
+          ) : (
+            <div className="flex gap-3 overflow-x-auto pb-1">
+              {recentEarnedBadges.map((badge) => (
+                <div
+                  key={badge.id}
+                  className="min-w-[120px] bg-zf-surface-light rounded-lg p-3 flex-shrink-0"
+                >
+                  <div className="text-xl mb-1">{badge.icon}</div>
+                  <div className="text-xs font-semibold">{badge.name}</div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -164,13 +229,32 @@ function ScoreBar({
   );
 }
 
-function ChallengeItem({ challenge }: { challenge: { title: string; description: string; progress: number; target: number; completed: boolean } }) {
+function ChallengeItem({
+  challenge,
+  period,
+}: {
+  challenge: { title: string; description: string; progress: number; target: number; completed: boolean };
+  period: "Daily" | "Weekly";
+}) {
   const pct = Math.min(100, (challenge.progress / challenge.target) * 100);
+  const ChallengeIcon =
+    challenge.title.toLowerCase().includes("task") ? CheckCircle2 : Trophy;
+  const PeriodIcon = period === "Daily" ? CalendarDays : CalendarRange;
+
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between">
-        <span className="text-sm">{challenge.title}</span>
-        {challenge.completed && <span className="text-xs text-zf-break">Done!</span>}
+        <div className="flex items-center gap-2">
+          <ChallengeIcon size={13} className="text-zf-accent" />
+          <span className="text-sm">{challenge.title}</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-zf-surface-light text-zf-text-secondary border border-zf-divider">
+            <PeriodIcon size={10} />
+            {period}
+          </span>
+          {challenge.completed && <span className="text-xs text-zf-break">Done!</span>}
+        </div>
       </div>
       <p className="text-[10px] text-zf-text-secondary">{challenge.description}</p>
       <div className="h-1 bg-zf-surface-light rounded-full overflow-hidden">

@@ -32,15 +32,18 @@ export function BadgesView() {
 
   const categories = Object.keys(categoryLabels) as BadgeCategory[];
   const earned = badges.filter((b) => b.earned).length;
+  const locked = badges.length - earned;
 
   return (
     <div className="p-6 h-full overflow-y-auto">
       <div className="max-w-2xl mx-auto">
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center justify-between mb-4">
           <h1 className="text-xl font-bold">Badges</h1>
-          <span className="text-sm text-zf-text-secondary">
-            {earned}/{badges.length} earned
-          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 mb-6">
+          <SummaryCard label="Earned" value={earned.toString()} color="#40FFB0" />
+          <SummaryCard label="Locked" value={locked.toString()} color="#C77DFF" />
         </div>
 
         {categories.map((cat) => {
@@ -72,6 +75,17 @@ export function BadgesView() {
             </div>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+function SummaryCard({ label, value, color }: { label: string; value: string; color: string }) {
+  return (
+    <div className="bg-zf-surface rounded-xl p-4 border border-zf-divider">
+      <div className="text-[10px] tracking-widest text-zf-text-secondary mb-2">{label.toUpperCase()}</div>
+      <div className="text-2xl font-bold font-mono" style={{ color }}>
+        {value}
       </div>
     </div>
   );

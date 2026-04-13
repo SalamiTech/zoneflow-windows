@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import { useTaskStore } from "../../stores/taskStore";
 import { useAuthStore } from "../../stores/authStore";
-import { Plus, Trash2, Check, Circle } from "lucide-react";
+import { Plus, Trash2, Check, Circle, Sparkles, PartyPopper, GripVertical } from "lucide-react";
+
+type TaskFilter = "all" | "active" | "completed";
 
 export function TasksView() {
   const {
+    tasks,
     workspaces,
     selectedWorkspaceId,
     loading,
@@ -13,11 +16,16 @@ export function TasksView() {
     addTask,
     toggleTask,
     deleteTask,
+    reorderTasks,
     setSelectedWorkspace,
     filteredTasks,
+    completedTasksToday,
   } = useTaskStore();
   const user = useAuthStore((s) => s.user);
   const [newTaskText, setNewTaskText] = useState("");
+  const [newTaskWorkspaceId, setNewTaskWorkspaceId] = useState<string | null>(null);
+  const [taskFilter, setTaskFilter] = useState<TaskFilter>("all");
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -26,16 +34,59 @@ export function TasksView() {
     }
   }, [user]);
 
+  useEffect(() => {
+    setNewTaskWorkspaceId(selectedWorkspaceId);
+  }, [selectedWorkspaceId]);
+
   const handleAddTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTaskText.trim()) return;
-    await addTask(newTaskText.trim());
+    await addTask(newTaskText.trim(), newTaskWorkspaceId);
     setNewTaskText("");
   };
 
-  const displayTasks = filteredTasks();
+  const workspaceTasks = filteredTasks();
+  const displayTasks = workspaceTasks.filter((task) => {
+    if (taskFilter === "active") return !task.is_done;
+    if (taskFilter === "completed") return task.is_done;
+    return true;
+  });
   const activeTasks = displayTasks.filter((t) => !t.is_done);
   const doneTasks = displayTasks.filter((t) => t.is_done);
+  const completedCount = completedTasksToday();
+
+  const handleReorder = async (targetTaskId: string) => {
+    if (!draggingTaskId || draggingTaskId === targetTaskId) return;
+    const activeWorkspaceTasks = workspaceTasks.filter((t) => !t.is_done);
+    const orderedActiveIds = activeWorkspaceTasks.map((t) => t.id);
+    const sourceIndex = orderedActiveIds.indexOf(draggingTaskId);
+    const targetIndex = orderedActiveIds.indexOf(targetTaskId);
+    if (sourceIndex < 0 || targetIndex < 0) return;
+
+    const nextActiveIds = [...orderedActiveIds];
+    const [moved] = nextActiveIds.splice(sourceIndex, 1);
+    nextActiveIds.splice(targetIndex, 0, moved);
+
+    const completedWorkspaceIds = workspaceTasks
+      .filter((t) => t.is_done)
+      .map((t) => t.id);
+    const reorderedWorkspaceIds = [...nextActiveIds, ...completedWorkspaceIds];
+
+    const workspaceIdSet = new Set(workspaceTasks.map((task) => task.id));
+    const sortedAllTaskIds = [...tasks]
+      .sort((a, b) => a.sort_order - b.sort_order)
+      .map((task) => task.id);
+
+    let cursor = 0;
+    const nextGlobalIds = sortedAllTaskIds.map((id) => {
+      if (!workspaceIdSet.has(id)) return id;
+      const replacementId = reorderedWorkspaceIds[cursor];
+      cursor += 1;
+      return replacementId;
+    });
+
+    await reorderTasks(nextGlobalIds);
+  };
 
   if (!user) {
     return (
@@ -49,7 +100,27 @@ export function TasksView() {
     <div className="flex h-full">
       <div className="flex-1 p-6 overflow-y-auto">
         <div className="max-w-xl mx-auto">
-          <h1 className="text-xl font-bold mb-6">Tasks</h1>
+          <h1 className="text-xl font-bold">Tasks</h1>
+          <p className="text-sm text-zf-text-secondary mb-5">
+            {completedCount}/{workspaceTasks.length} completed today
+          </p>
+
+          {/* Segmented filter */}
+          <div className="inline-flex rounded-xl bg-zf-surface p-1 mb-4 border border-zf-divider">
+            {(["all", "active", "completed"] as TaskFilter[]).map((filter) => (
+              <button
+                key={filter}
+                onClick={() => setTaskFilter(filter)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold tracking-wide transition-colors ${
+                  taskFilter === filter
+                    ? "bg-zf-surface-light text-white"
+                    : "text-zf-text-secondary hover:text-white"
+                }`}
+              >
+                {filter === "all" ? "All" : filter === "active" ? "Active" : "Completed"}
+              </button>
+            ))}
+          </div>
 
           {/* Workspace filter */}
           <div className="flex gap-2 mb-6 overflow-x-auto pb-2">
@@ -83,7 +154,39 @@ export function TasksView() {
           </div>
 
           {/* Add task */}
-          <form onSubmit={handleAddTask} className="flex gap-2 mb-6">
+          <form onSubmit={handleAddTask} className="mb-6">
+            <div className="flex gap-2 mb-2 overflow-x-auto pb-1">
+              <button
+                type="button"
+                onClick={() => setNewTaskWorkspaceId(null)}
+                className={`px-3 py-1 rounded-lg text-xs whitespace-nowrap transition-colors ${
+                  newTaskWorkspaceId === null
+                    ? "bg-zf-accent/20 text-zf-accent border border-zf-accent/30"
+                    : "bg-zf-surface text-zf-text-secondary hover:text-white"
+                }`}
+              >
+                No Workspace
+              </button>
+              {workspaces.map((workspace) => (
+                <button
+                  key={`create-${workspace.id}`}
+                  type="button"
+                  onClick={() => setNewTaskWorkspaceId(workspace.id)}
+                  className={`px-3 py-1 rounded-lg text-xs whitespace-nowrap transition-colors flex items-center gap-1.5 ${
+                    newTaskWorkspaceId === workspace.id
+                      ? "bg-zf-accent/20 text-zf-accent border border-zf-accent/30"
+                      : "bg-zf-surface text-zf-text-secondary hover:text-white"
+                  }`}
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full"
+                    style={{ backgroundColor: workspace.color_hex }}
+                  />
+                  {workspace.name}
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-2">
             <input
               type="text"
               value={newTaskText}
@@ -98,6 +201,7 @@ export function TasksView() {
             >
               <Plus size={18} />
             </button>
+            </div>
           </form>
 
           {/* Active tasks */}
@@ -109,19 +213,33 @@ export function TasksView() {
                 {activeTasks.map((task) => (
                   <TaskItem
                     key={task.id}
+                    draggable={taskFilter !== "completed"}
                     text={task.text}
                     isDone={false}
                     workspaceColor={workspaces.find((w) => w.id === task.workspace_id)?.color_hex}
+                    onDragStart={() => setDraggingTaskId(task.id)}
+                    onDrop={() => handleReorder(task.id)}
+                    onDragEnd={() => setDraggingTaskId(null)}
                     onToggle={() => toggleTask(task.id)}
                     onDelete={() => deleteTask(task.id)}
                   />
                 ))}
               </div>
 
-              {activeTasks.length === 0 && (
-                <div className="text-center text-zf-text-secondary py-8 text-sm">
-                  No active tasks. Add one above!
-                </div>
+              {displayTasks.length === 0 && (
+                <EmptyState
+                  icon={taskFilter === "completed" ? <Sparkles size={20} /> : <PartyPopper size={20} />}
+                  title={
+                    taskFilter === "completed"
+                      ? "No completed tasks yet"
+                      : "Everything is done"
+                  }
+                  subtitle={
+                    taskFilter === "completed"
+                      ? "Completed tasks will appear here."
+                      : "You are caught up. Add a new task to keep momentum."
+                  }
+                />
               )}
 
               {/* Completed tasks */}
@@ -155,17 +273,42 @@ function TaskItem({
   text,
   isDone,
   workspaceColor,
+  draggable,
+  onDragStart,
+  onDrop,
+  onDragEnd,
   onToggle,
   onDelete,
 }: {
   text: string;
   isDone: boolean;
   workspaceColor?: string;
+  draggable?: boolean;
+  onDragStart?: () => void;
+  onDrop?: () => void;
+  onDragEnd?: () => void;
   onToggle: () => void;
   onDelete: () => void;
 }) {
   return (
-    <div className="group flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zf-surface transition-colors">
+    <div
+      className="group flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zf-surface transition-colors"
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragOver={(e) => {
+        if (draggable) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        onDrop?.();
+      }}
+      onDragEnd={onDragEnd}
+    >
+      {!isDone && (
+        <span className="text-zf-text-secondary/60 cursor-grab active:cursor-grabbing">
+          <GripVertical size={14} />
+        </span>
+      )}
       <button onClick={onToggle} className="shrink-0">
         {isDone ? (
           <Check size={18} className="text-zf-accent" />
@@ -188,6 +331,26 @@ function TaskItem({
       >
         <Trash2 size={14} />
       </button>
+    </div>
+  );
+}
+
+function EmptyState({
+  icon,
+  title,
+  subtitle,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  subtitle: string;
+}) {
+  return (
+    <div className="text-center py-10 px-4 rounded-xl border border-dashed border-zf-divider bg-zf-surface/50">
+      <div className="w-10 h-10 mx-auto rounded-full bg-zf-surface-light flex items-center justify-center text-zf-accent mb-3">
+        {icon}
+      </div>
+      <h4 className="text-sm font-semibold mb-1">{title}</h4>
+      <p className="text-xs text-zf-text-secondary">{subtitle}</p>
     </div>
   );
 }

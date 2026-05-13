@@ -9,6 +9,7 @@ use tauri::{
     PhysicalPosition, Position,
 };
 use serde::{Deserialize, Serialize};
+use tauri_plugin_deep_link::DeepLinkExt;
 
 #[cfg(target_os = "windows")]
 use std::io::{Read, Write};
@@ -353,8 +354,7 @@ fn get_focus_assist_state() -> FocusAssistState {
 }
 
 // --- Discord Rich Presence (Windows named pipe IPC) ---
-// Discord Application ID — replace with your actual app ID from Discord Developer Portal
-const DISCORD_APP_ID: &str = "1234567890123456789";
+const DISCORD_APP_ID: &str = "1504022254055329883";
 
 #[cfg(target_os = "windows")]
 static DISCORD_PIPE: Mutex<Option<std::fs::File>> = Mutex::new(None);
@@ -458,30 +458,58 @@ fn uuid_v4() -> String {
 // --- Deep link handler ---
 // Handles zoneflow://spotify/callback?code=... for Spotify OAuth
 
-#[tauri::command]
-fn handle_deep_link(app: tauri::AppHandle, url: String) {
+fn forward_deep_link(app: &tauri::AppHandle, url: &str) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.set_focus();
-        // Forward the URL to the frontend
+        let url_json = serde_json::to_string(url).unwrap_or_else(|_| "\"\"".to_string());
         let _ = window.eval(&format!(
-            "window.__handleDeepLink && window.__handleDeepLink('{}')",
-            url.replace('\'', "\\'")
+            "window.__handleDeepLink && window.__handleDeepLink({})",
+            url_json
         ));
     }
+}
+
+#[tauri::command]
+fn handle_deep_link(app: tauri::AppHandle, url: String) {
+    forward_deep_link(&app, &url);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![]),
         ))
+        .plugin(tauri_plugin_stronghold::Builder::new(|password| {
+            password.as_bytes().to_vec()
+        })
+        .build())
         .plugin(tauri_plugin_store::Builder::default().build())
         .setup(|app| {
+            #[cfg(any(windows, target_os = "linux"))]
+            {
+                let _ = app.deep_link().register_all();
+            }
+
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                let app_handle = app.handle().clone();
+                for url in urls {
+                    forward_deep_link(&app_handle, url.as_str());
+                }
+            }
+
+            let app_handle = app.handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                for url in event.urls() {
+                    forward_deep_link(&app_handle, url.as_str());
+                }
+            });
+
             // Hidden tray popover window (toggles on tray click)
             let tray_window = WebviewWindowBuilder::new(
                 app,

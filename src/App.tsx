@@ -14,6 +14,8 @@ import { useStatsStore } from "./stores/statsStore";
 import { useAppStore } from "./stores/appStore";
 import { useSettingsStore } from "./stores/settingsStore";
 import { useTaskStore } from "./stores/taskStore";
+import { useAIRateLimitStore, type AIProviderId } from "./stores/aiRateLimitStore";
+import { useAIAPIMonitorStore } from "./stores/aiAPIMonitorStore";
 import { initDeepLinkHandler } from "./services/deeplink";
 import type { SidebarTab } from "./types";
 
@@ -27,6 +29,8 @@ export default function App() {
   const setQuickCaptureOpen = useAppStore((s) => s.setQuickCaptureOpen);
   const fetchTasks = useTaskStore((s) => s.fetchTasks);
   const fetchWorkspaces = useTaskStore((s) => s.fetchWorkspaces);
+  const aiRateLimitConfigured = useAIRateLimitStore((s) => s.chatgpt.isEnabled || s.claude.isEnabled);
+  const aiAPIConfigured = useAIAPIMonitorStore((s) => s.openAIEnabled || s.anthropicEnabled);
 
   if (isTrayMode) {
     return <TrayPopoverWindow />;
@@ -120,11 +124,59 @@ export default function App() {
         e.preventDefault();
         setQuickCaptureOpen(true);
       }
+
+      if (e.altKey && e.shiftKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        const store = useAIRateLimitStore.getState();
+        const provider = chooseAIProvider();
+        if (provider) store.hitLimit(provider);
+      }
+
+      if (e.altKey && e.shiftKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        const store = useAIRateLimitStore.getState();
+        const provider = chooseAIProvider(true);
+        if (provider) store.incrementMessage(provider);
+      }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (!aiRateLimitConfigured) return;
+    let lastClipboard = "";
+    const interval = window.setInterval(async () => {
+      const store = useAIRateLimitStore.getState();
+      store.expireCooldowns();
+      if (!store.chatgpt.clipboardDetectionEnabled && !store.claude.clipboardDetectionEnabled) return;
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text && text !== lastClipboard) {
+          lastClipboard = text;
+          store.scanClipboardText(text);
+        }
+      } catch {
+        // Clipboard read permission is user/browser controlled.
+      }
+    }, 2500);
+    return () => window.clearInterval(interval);
+  }, [aiRateLimitConfigured]);
+
+  useEffect(() => {
+    if (!aiAPIConfigured) return;
+    const store = useAIAPIMonitorStore.getState();
+    store.refreshKeyStatus();
+    store.refreshOpenAIUsage();
+    store.refreshAnthropicLimits();
+    const interval = window.setInterval(() => {
+      const current = useAIAPIMonitorStore.getState();
+      current.refreshOpenAIUsage();
+      current.refreshAnthropicLimits();
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, [aiAPIConfigured]);
 
   // Record completed sessions
   useEffect(() => {
@@ -199,4 +251,13 @@ export default function App() {
       {showAuth && !user && <AuthView onClose={() => setShowAuth(false)} />}
     </>
   );
+}
+
+function chooseAIProvider(requireMessageShortcut = false): AIProviderId | null {
+  const store = useAIRateLimitStore.getState();
+  const enabled = (["chatgpt", "claude"] as AIProviderId[]).filter((provider) => {
+    const config = store[provider];
+    return config.isEnabled && (!requireMessageShortcut || config.enableMessageShortcut);
+  });
+  return enabled[0] ?? null;
 }

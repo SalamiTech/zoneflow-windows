@@ -1,0 +1,113 @@
+name: Release Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*-windows"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-windows
+  cancel-in-progress: false
+
+env:
+  RELEASES_REPO: SalamiTech/zoneflow-releases
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v${VERSION}-windows" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match tauri.conf.json version $VERSION"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - run: npm ci
+
+      - name: Build signed NSIS installer
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}'
+
+      - name: Prepare release assets
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          shopt -s nullglob
+          installers=(src-tauri/target/release/bundle/nsis/*-setup.exe)
+          if [[ ${#installers[@]} -ne 1 ]]; then
+            echo "::error::Expected exactly one NSIS installer, found ${#installers[@]}"
+            exit 1
+          fi
+          mkdir -p release
+          cp "${installers[0]}" release/ZoneFlow-Windows-Setup.exe
+          cp "${installers[0]}.sig" release/ZoneFlow-Windows-Setup.exe.sig
+          node -e '
+            const fs = require("fs");
+            const v = process.env.VERSION;
+            const manifest = {
+              version: v,
+              notes: `ZoneFlow ${v} for Windows`,
+              pub_date: new Date().toISOString(),
+              platforms: {
+                "windows-x86_64": {
+                  signature: fs.readFileSync("release/ZoneFlow-Windows-Setup.exe.sig", "utf8").trim(),
+                  url: `https://github.com/${process.env.RELEASES_REPO}/releases/download/v${v}-windows/ZoneFlow-Windows-Setup.exe`,
+                },
+              },
+            };
+            fs.writeFileSync("release/latest-windows.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+          cat release/latest-windows.json
+
+      - name: Publish versioned release
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: ${{ env.RELEASES_REPO }}
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: v${{ steps.version.outputs.version }}-windows
+          name: ZoneFlow ${{ steps.version.outputs.version }} for Windows
+          make_latest: false
+          files: |
+            release/ZoneFlow-Windows-Setup.exe
+            release/ZoneFlow-Windows-Setup.exe.sig
+            release/latest-windows.json
+
+      # The in-app updater reads the manifest from this fixed tag, so a macOS
+      # release marked "latest" never shadows it. Updated only after the
+      # versioned release above has its installer uploaded.
+      - name: Update rolling updater manifest
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: ${{ env.RELEASES_REPO }}
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: windows-latest
+          name: ZoneFlow for Windows (updater manifest)
+          body: Holds the Windows auto-update manifest. Installers are attached to the versioned v*-windows releases.
+          make_latest: false
+          overwrite_files: true
+          files: release/latest-windows.json

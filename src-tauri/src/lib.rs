@@ -281,10 +281,21 @@ fn update_tray_menu(app: tauri::AppHandle, payload: TrayMenuPayload) -> Result<(
 }
 
 // --- Secure storage (Windows Credential Manager / macOS Keychain) ---
-const KEYRING_SERVICE: &str = "co.zoneflow.app";
+const KEYRING_SERVICE: &str = "com.salamitech.zoneflow";
+// Service name used before the identifier change; read once and migrated.
+const LEGACY_KEYRING_SERVICE: &str = "co.zoneflow.app";
 
 fn keyring_entry(key: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(KEYRING_SERVICE, key).map_err(|e| e.to_string())
+}
+
+fn migrate_legacy_secret(key: &str) -> Option<String> {
+    let legacy = keyring::Entry::new(LEGACY_KEYRING_SERVICE, key).ok()?;
+    let value = legacy.get_password().ok()?;
+    if keyring_entry(key).ok()?.set_password(&value).is_ok() {
+        let _ = legacy.delete_credential();
+    }
+    Some(value)
 }
 
 #[tauri::command]
@@ -298,13 +309,16 @@ async fn secret_set(key: String, value: String) -> Result<(), String> {
 async fn secret_get(key: String) -> Result<Option<String>, String> {
     match keyring_entry(&key)?.get_password() {
         Ok(value) => Ok(Some(value)),
-        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(keyring::Error::NoEntry) => Ok(migrate_legacy_secret(&key)),
         Err(e) => Err(e.to_string()),
     }
 }
 
 #[tauri::command]
 async fn secret_delete(key: String) -> Result<(), String> {
+    if let Ok(legacy) = keyring::Entry::new(LEGACY_KEYRING_SERVICE, &key) {
+        let _ = legacy.delete_credential();
+    }
     match keyring_entry(&key)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(e.to_string()),
@@ -449,6 +463,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             #[cfg(any(windows, target_os = "linux"))]
             {

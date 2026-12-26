@@ -9,22 +9,30 @@ import { TraySyncEngine } from "./components/integrations/TraySync";
 import { FocusGateOverlay } from "./components/focus-shield/FocusGateOverlay";
 import { TrayPopoverWindow } from "./components/tray/TrayPopoverWindow";
 import { useAuthStore } from "./stores/authStore";
-import { useTimerStore } from "./stores/timerStore";
-import { useStatsStore } from "./stores/statsStore";
+import { restoreTimer, useTimerStore } from "./stores/timerStore";
 import { useAppStore } from "./stores/appStore";
 import { useSettingsStore } from "./stores/settingsStore";
 import { useTaskStore } from "./stores/taskStore";
 import { useAIRateLimitStore, type AIProviderId } from "./stores/aiRateLimitStore";
 import { useAIAPIMonitorStore } from "./stores/aiAPIMonitorStore";
 import { initDeepLinkHandler } from "./services/deeplink";
+import { initSpotifyTokens } from "./services/spotify";
 import type { SidebarTab } from "./types";
 
+const isTrayMode = new URLSearchParams(window.location.search).get("tray") === "1";
+let startupDone = false;
+
 export default function App() {
-  const isTrayMode = new URLSearchParams(window.location.search).get("tray") === "1";
+  return isTrayMode ? <TrayPopoverWindow /> : <MainApp />;
+}
+
+function MainApp() {
   const { initialize, initialized, user } = useAuthStore();
   const [showAuth, setShowAuth] = useState(false);
+  const [secretsReady, setSecretsReady] = useState(false);
   const settings = useSettingsStore((s) => s.settings);
   const setDurations = useTimerStore((s) => s.setDurations);
+  const setSessionsBeforeLongBreak = useTimerStore((s) => s.setSessionsBeforeLongBreak);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const setQuickCaptureOpen = useAppStore((s) => s.setQuickCaptureOpen);
   const fetchTasks = useTaskStore((s) => s.fetchTasks);
@@ -32,19 +40,23 @@ export default function App() {
   const aiRateLimitConfigured = useAIRateLimitStore((s) => s.chatgpt.isEnabled || s.claude.isEnabled);
   const aiAPIConfigured = useAIAPIMonitorStore((s) => s.openAIEnabled || s.anthropicEnabled);
 
-  if (isTrayMode) {
-    return <TrayPopoverWindow />;
-  }
-
-  // Initialize auth and deep link handler
+  // Apply saved durations, then initialize auth, secrets, deep links and restore the timer.
+  // Guarded so StrictMode's double effect run doesn't restore the timer twice.
   useEffect(() => {
-    initialize();
-    initDeepLinkHandler();
-  }, []);
-
-  // Apply saved durations on load
-  useEffect(() => {
+    if (startupDone) return;
+    startupDone = true;
     setDurations(settings.focusDuration, settings.breakDuration, settings.longBreakDuration);
+    setSessionsBeforeLongBreak(settings.sessionsBeforeLongBreak);
+    initDeepLinkHandler();
+    // Auth first so a session that ended while the app was closed can be recorded.
+    initialize().finally(restoreTimer);
+    localStorage.removeItem("zoneflow-stronghold-passphrase"); // legacy, no longer used
+    Promise.allSettled([useSettingsStore.getState().hydrateSecrets(), initSpotifyTokens()]).then(
+      (results) => {
+        results.forEach((r) => r.status === "rejected" && console.error(r.reason));
+        setSecretsReady(true);
+      }
+    );
   }, []);
 
   // Apply theme
@@ -96,13 +108,8 @@ export default function App() {
         else if (timerStore.state === "paused") timerStore.resume();
       }
 
-      if (e.code === "Escape") {
-        const quickCapture = useAppStore.getState().quickCaptureOpen;
-        if (quickCapture) {
-          setQuickCaptureOpen(false);
-        } else {
-          timerStore.reset();
-        }
+      if (e.code === "Escape" && useAppStore.getState().quickCaptureOpen) {
+        setQuickCaptureOpen(false);
       }
 
       // Ctrl+1-6 navigation
@@ -178,23 +185,12 @@ export default function App() {
     return () => window.clearInterval(interval);
   }, [aiAPIConfigured]);
 
-  // Record completed sessions
-  useEffect(() => {
-    const unsub = useTimerStore.subscribe((state, prevState) => {
-      if (
-        prevState.mode === "focus" &&
-        (state.mode === "break" || state.mode === "longBreak") &&
-        state.state === "idle"
-      ) {
-        useStatsStore.getState().recordSession("focus", prevState.totalDuration);
-      }
-    });
-    return unsub;
-  }, []);
-
   // Tray action bridge from Rust menu events
   useEffect(() => {
+    // listen() resolves asynchronously; if cleanup ran first, drop the listener on arrival
+    // so StrictMode can't leave two listeners (which double-toggles Start/Pause).
     let unlisten: (() => void) | null = null;
+    let disposed = false;
 
     import("@tauri-apps/api/event")
       .then(({ listen }) =>
@@ -220,18 +216,20 @@ export default function App() {
         })
       )
       .then((fn) => {
-        unlisten = fn;
+        if (disposed) fn();
+        else unlisten = fn;
       })
       .catch(() => {
         // Tauri event API unavailable in web mode.
       });
 
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }, []);
 
-  if (!initialized) {
+  if (!initialized || !secretsReady) {
     return (
       <div className="flex items-center justify-center h-full bg-zf-bg">
         <div className="text-zf-accent font-mono text-lg animate-pulse">ZoneFlow</div>

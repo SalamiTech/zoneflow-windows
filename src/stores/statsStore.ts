@@ -35,6 +35,23 @@ interface StatsStoreState {
   getWeakestFactor: () => string;
 }
 
+const BADGES_KEY = "zoneflow-badges";
+
+function loadBadges(): Badge[] {
+  let earned: Record<string, string> = {};
+  try {
+    earned = JSON.parse(localStorage.getItem(BADGES_KEY) ?? "{}");
+  } catch { /* ignore */ }
+  return ALL_BADGES.map((b) =>
+    earned[b.id] ? { ...b, earned: true, earned_at: earned[b.id] } : { ...b }
+  );
+}
+
+/** DB enum timer_mode is focus | break | long_break. */
+function toDbTimerMode(mode: string): string {
+  return mode === "longBreak" ? "long_break" : mode;
+}
+
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
@@ -50,7 +67,7 @@ export const useStatsStore = create<StatsStoreState>((set, get) => ({
   focusScore: { completion: 0, consistency: 0, quality: 0, streak: 0, breaks: 0, total: 0 },
   scoreTrend: "stable",
   previousScore: 0,
-  badges: ALL_BADGES.map((b) => ({ ...b })),
+  badges: loadBadges(),
   dailyChallenges: [],
   weeklyChallenges: [],
   challengeDate: "",
@@ -88,9 +105,15 @@ export const useStatsStore = create<StatsStoreState>((set, get) => ({
     const completedSessions = sessions.filter((s: { status: string }) => s.status === "completed").length;
     const cancelledSessions = sessions.filter((s: { status: string }) => s.status === "cancelled").length;
 
+    // The stored streak is only updated when a session is recorded, so it goes stale:
+    // show 0 if the last active day is before yesterday.
+    const yesterday = format(subDays(new Date(), 1), "yyyy-MM-dd");
+    const lastActiveDay = dailyStats.find((s) => s.sessions > 0)?.date;
+    const streakIsLive = !!lastActiveDay && lastActiveDay >= yesterday;
+
     set({
       dailyStats,
-      currentStreak: profileResult.data?.current_streak ?? 0,
+      currentStreak: streakIsLive ? profileResult.data?.current_streak ?? 0 : 0,
       longestStreak: profileResult.data?.longest_streak ?? 0,
       totalFocusMinutes: profileResult.data?.total_focus_minutes ?? 0,
       totalSessions: profileResult.data?.total_sessions ?? 0,
@@ -114,54 +137,18 @@ export const useStatsStore = create<StatsStoreState>((set, get) => ({
     const user = useAuthStore.getState().user;
     if (!user || mode !== "focus") return;
 
-    const today = format(new Date(), "yyyy-MM-dd");
-    const focusMinutes = Math.round(durationSeconds / 60);
-
-    // Upsert daily stats
-    const { data: existing } = await supabase
-      .from("daily_stats")
-      .select("*")
-      .eq("user_id", user.id)
-      .eq("date", today)
-      .single();
-
-    if (existing) {
-      await supabase.from("daily_stats").update({
-        sessions: existing.sessions + 1,
-        focus_minutes: existing.focus_minutes + focusMinutes,
-      }).eq("id", existing.id);
-    } else {
-      await supabase.from("daily_stats").insert({
-        user_id: user.id,
-        date: today,
-        sessions: 1,
-        focus_minutes: focusMinutes,
-        tasks_done: 0,
-        focus_score: 0,
-      });
-    }
-
-    // Log session
+    // Only the session row is written; a DB trigger updates daily_stats and profile totals.
     await supabase.from("focus_sessions").insert({
       user_id: user.id,
       workspace_id: workspaceId ?? null,
-      mode: "focus",
+      mode: toDbTimerMode(mode),
       status: "completed",
       duration: durationSeconds,
       elapsed: durationSeconds,
       started_at: new Date(Date.now() - durationSeconds * 1000).toISOString(),
       ended_at: new Date().toISOString(),
     });
-
-    // Update profile totals
-    const profile = useAuthStore.getState().profile;
-    if (profile) {
-      await supabase.from("profiles").update({
-        total_sessions: profile.total_sessions + 1,
-        total_focus_minutes: profile.total_focus_minutes + focusMinutes,
-      }).eq("id", user.id);
-      useAuthStore.getState().fetchProfile();
-    }
+    useAuthStore.getState().fetchProfile();
 
     // Check time-of-day badges
     const hour = new Date().getHours();
@@ -347,3 +334,12 @@ export const useStatsStore = create<StatsStoreState>((set, get) => ({
     return days;
   },
 }));
+
+// Persist earned badges (id -> earned_at)
+useStatsStore.subscribe((s, prev) => {
+  if (s.badges === prev.badges) return;
+  const earned = Object.fromEntries(
+    s.badges.filter((b) => b.earned).map((b) => [b.id, b.earned_at ?? new Date().toISOString()])
+  );
+  localStorage.setItem(BADGES_KEY, JSON.stringify(earned));
+});

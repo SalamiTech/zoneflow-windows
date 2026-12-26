@@ -6,12 +6,12 @@ import {
   FOCUS_PLAYLISTS,
   disconnectSpotify,
   getCurrentTrack,
-  getSpotifyAuthUrl,
   isSpotifyConnected,
   pausePlayback,
   playPlaylist,
   resumePlayback,
   skipTrack,
+  startSpotifyAuth,
 } from "../../services/spotify";
 import { Link2, Music, Pause, Play, SkipForward, Unlink } from "lucide-react";
 
@@ -152,7 +152,7 @@ export function RoomSpotifyPanel({ isHost }: { isHost: boolean }) {
       {!connected && (
         <div className="grid grid-cols-2 gap-2">
           <button
-            onClick={() => window.open(getSpotifyAuthUrl(), "_blank")}
+            onClick={() => startSpotifyAuth().catch(console.error)}
             className="py-2 rounded-lg bg-[#1DB954] text-black text-xs font-semibold flex items-center justify-center gap-1.5"
           >
             <Link2 size={11} />

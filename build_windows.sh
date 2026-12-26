@@ -5,6 +5,16 @@
 # ============================================================================
 set -e
 
+# Windows installers must be built on Windows (CI handles releases).
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) ;;
+    *)
+        echo "build_windows.sh must run on a Windows host (Git Bash/MSYS). Detected: $(uname -s)." >&2
+        echo "Windows builds are produced by CI; for local checks use 'make check'." >&2
+        exit 1
+        ;;
+esac
+
 APP_NAME="ZoneFlow"
 DIST_DIR="release"
 CARGO_TOML="src-tauri/Cargo.toml"

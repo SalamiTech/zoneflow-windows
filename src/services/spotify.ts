@@ -1,4 +1,6 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { SpotifyTrack, SpotifyPlaylist } from "../types";
+import { migrateFromLocalStorage, loadSecret, saveSecret } from "./secureKeys";
 
 // Spotify OAuth — uses PKCE flow (no client secret needed in public apps)
 // Redirect via custom protocol registered by Tauri: zoneflow://spotify/callback
@@ -11,6 +13,7 @@ const SCOPES = [
   "playlist-read-collaborative",
 ].join(" ");
 
+// Tokens live in the OS credential store; expiry is not secret and stays in localStorage.
 const TOKEN_KEY = "spotify_access_token";
 const REFRESH_KEY = "spotify_refresh_token";
 const EXPIRY_KEY = "spotify_token_expiry";
@@ -28,6 +31,9 @@ export const FOCUS_PLAYLISTS = [
 ] as const;
 
 let accessToken: string | null = null;
+let refreshToken: string | null = null;
+// PKCE verifier for the in-flight authorization, keyed by its random `state`.
+let pendingAuth: { state: string; verifier: string } | null = null;
 let pollInterval: ReturnType<typeof setInterval> | null = null;
 
 // --- Token management ---
@@ -40,19 +46,50 @@ export function setClientId(id: string) {
   localStorage.setItem(CLIENT_ID_KEY, id);
 }
 
-export function getSpotifyAuthUrl(clientId?: string): string {
-  const id = clientId || getClientId();
+/** Load tokens from the credential store (migrating legacy localStorage values once). */
+export async function initSpotifyTokens() {
+  await migrateFromLocalStorage(TOKEN_KEY, TOKEN_KEY);
+  await migrateFromLocalStorage(REFRESH_KEY, REFRESH_KEY);
+  accessToken = (await loadSecret(TOKEN_KEY)) || null;
+  refreshToken = (await loadSecret(REFRESH_KEY)) || null;
+}
+
+function base64Url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function randomString(byteLength: number): string {
+  return base64Url(crypto.getRandomValues(new Uint8Array(byteLength)));
+}
+
+/** Start the PKCE (S256) authorization flow in the system browser. */
+export async function startSpotifyAuth(clientId?: string) {
+  const verifier = randomString(64);
+  const state = randomString(16);
+  const challenge = base64Url(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)))
+  );
+  pendingAuth = { state, verifier };
+
   const params = new URLSearchParams({
-    client_id: id,
+    client_id: clientId || getClientId(),
     response_type: "code",
     redirect_uri: REDIRECT_URI,
     scope: SCOPES,
+    state,
+    code_challenge_method: "S256",
+    code_challenge: challenge,
     show_dialog: "false",
   });
-  return `https://accounts.spotify.com/authorize?${params}`;
+  await openUrl(`https://accounts.spotify.com/authorize?${params}`);
 }
 
-export async function exchangeCodeForToken(code: string): Promise<boolean> {
+/** Handle the OAuth callback. Rejects callbacks whose state doesn't match a pending auth. */
+export async function exchangeCodeForToken(code: string, state: string | null): Promise<boolean> {
+  const pending = pendingAuth;
+  if (!pending || !state || state !== pending.state) return false;
+  pendingAuth = null;
+
   const id = getClientId();
   try {
     const res = await fetch("https://accounts.spotify.com/api/token", {
@@ -63,6 +100,7 @@ export async function exchangeCodeForToken(code: string): Promise<boolean> {
         code,
         redirect_uri: REDIRECT_URI,
         client_id: id,
+        code_verifier: pending.verifier,
       }),
     });
 
@@ -75,8 +113,11 @@ export async function exchangeCodeForToken(code: string): Promise<boolean> {
   }
 }
 
+export function cancelPendingSpotifyAuth(state: string | null) {
+  if (pendingAuth && state === pendingAuth.state) pendingAuth = null;
+}
+
 async function refreshAccessToken(): Promise<boolean> {
-  const refreshToken = localStorage.getItem(REFRESH_KEY);
   const id = getClientId();
   if (!refreshToken) return false;
 
@@ -102,36 +143,27 @@ async function refreshAccessToken(): Promise<boolean> {
 
 function storeTokens(token: string, refresh: string, expiresIn: number) {
   accessToken = token;
-  localStorage.setItem(TOKEN_KEY, token);
-  localStorage.setItem(REFRESH_KEY, refresh);
+  refreshToken = refresh;
+  saveSecret(TOKEN_KEY, token).catch(() => {});
+  saveSecret(REFRESH_KEY, refresh).catch(() => {});
   // Expire 1 minute early to avoid edge cases
   localStorage.setItem(EXPIRY_KEY, String(Date.now() + (expiresIn - 60) * 1000));
 }
 
-export function loadSpotifyToken(): string | null {
-  if (accessToken) {
-    const expiry = Number(localStorage.getItem(EXPIRY_KEY) || 0);
-    if (Date.now() < expiry) return accessToken;
-    // Token expired, will try refresh on next API call
-    accessToken = null;
-  }
-  const stored = localStorage.getItem(TOKEN_KEY);
+function loadSpotifyToken(): string | null {
   const expiry = Number(localStorage.getItem(EXPIRY_KEY) || 0);
-  if (stored && Date.now() < expiry) {
-    accessToken = stored;
-    return stored;
-  }
-  return null;
+  return accessToken && Date.now() < expiry ? accessToken : null;
 }
 
 export function isSpotifyConnected(): boolean {
-  return !!loadSpotifyToken() || !!localStorage.getItem(REFRESH_KEY);
+  return !!loadSpotifyToken() || !!refreshToken;
 }
 
 export function disconnectSpotify() {
   accessToken = null;
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(REFRESH_KEY);
+  refreshToken = null;
+  saveSecret(TOKEN_KEY, "").catch(() => {});
+  saveSecret(REFRESH_KEY, "").catch(() => {});
   localStorage.removeItem(EXPIRY_KEY);
   stopPolling();
 }

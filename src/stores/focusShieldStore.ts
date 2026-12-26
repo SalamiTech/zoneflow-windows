@@ -15,8 +15,6 @@ interface FocusShieldStoreState {
   focusGateOpen: boolean;
   breakGateOpen: boolean;
   breakGateRemaining: number;
-  dndSupported: boolean;
-  dndActive: boolean;
 
   activate: () => void;
   deactivate: () => void;
@@ -25,9 +23,6 @@ interface FocusShieldStoreState {
   closeFocusGate: () => void;
   openBreakGate: (remainingSeconds: number) => void;
   closeBreakGate: () => void;
-  setDndSupported: (supported: boolean) => void;
-  setDndActive: (active: boolean) => void;
-  setDndState: (supported: boolean, active: boolean) => void;
   avgScore: () => number;
   totalDistractions: () => number;
   topDistractingApps: () => { name: string; count: number }[];
@@ -61,8 +56,6 @@ export const useFocusShieldStore = create<FocusShieldStoreState>((set, get) => (
   focusGateOpen: false,
   breakGateOpen: false,
   breakGateRemaining: 0,
-  dndSupported: false,
-  dndActive: false,
 
   activate: () => {
     set({
@@ -110,9 +103,6 @@ export const useFocusShieldStore = create<FocusShieldStoreState>((set, get) => (
   openBreakGate: (remainingSeconds) =>
     set({ breakGateOpen: true, breakGateRemaining: remainingSeconds }),
   closeBreakGate: () => set({ breakGateOpen: false, breakGateRemaining: 0 }),
-  setDndSupported: (supported) => set({ dndSupported: supported }),
-  setDndActive: (active) => set({ dndActive: active }),
-  setDndState: (supported, active) => set({ dndSupported: supported, dndActive: active }),
 
   avgScore: () => {
     const recent = get().sessionHistory.slice(-7);

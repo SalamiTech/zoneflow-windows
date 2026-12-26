@@ -35,9 +35,19 @@ interface TaskStoreState {
   completedTasksToday: () => number;
 }
 
+const IDEAS_KEY = "zoneflow-ideas";
+
+function loadIdeas(): Idea[] {
+  try {
+    return JSON.parse(localStorage.getItem(IDEAS_KEY) ?? "[]") as Idea[];
+  } catch {
+    return [];
+  }
+}
+
 export const useTaskStore = create<TaskStoreState>((set, get) => ({
   tasks: [],
-  ideas: [],
+  ideas: loadIdeas(),
   workspaces: [],
   selectedWorkspaceId: null,
   loading: false,
@@ -206,3 +216,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     ).length;
   },
 }));
+
+useTaskStore.subscribe((s, prev) => {
+  if (s.ideas !== prev.ideas) localStorage.setItem(IDEAS_KEY, JSON.stringify(s.ideas));
+});

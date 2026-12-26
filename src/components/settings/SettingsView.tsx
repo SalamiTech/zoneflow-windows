@@ -18,8 +18,8 @@ import {
 } from "../../stores/aiRateLimitStore";
 import { useAIAPIMonitorStore } from "../../stores/aiAPIMonitorStore";
 import { saveSecret } from "../../services/secureKeys";
-import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
+import { disable as disableAutostart, enable as enableAutostart } from "@tauri-apps/plugin-autostart";
 import {
   FOCUS_DURATION_OPTIONS,
   BREAK_DURATION_OPTIONS,
@@ -38,10 +38,10 @@ import {
   disconnectSpotify,
   getClientId,
   getPlaylists,
-  getSpotifyAuthUrl,
   isSpotifyConnected,
   playPlaylist,
   setClientId,
+  startSpotifyAuth,
 } from "../../services/spotify";
 
 type SettingsTab = "general" | "timer" | "shield" | "workspaces" | "integrations" | "developer" | "about";
@@ -150,15 +150,11 @@ export function SettingsView() {
   const avgShieldScore = useFocusShieldStore((s) => s.avgScore());
   const totalShieldDistractions = useFocusShieldStore((s) => s.totalDistractions());
   const topShieldApps = useFocusShieldStore((s) => s.topDistractingApps());
-  const dndSupported = useFocusShieldStore((s) => s.dndSupported);
-  const dndActive = useFocusShieldStore((s) => s.dndActive);
-  const setDndState = useFocusShieldStore((s) => s.setDndState);
   const [alertTitle, setAlertTitle] = useState("");
   const [alertStart, setAlertStart] = useState("09:00");
   const [alertEnd, setAlertEnd] = useState("09:30");
   const [notionDatabases, setNotionDatabases] = useState<{ id: string; title: string }[]>([]);
   const [loadingNotionDb, setLoadingNotionDb] = useState(false);
-  const [checkingDnd, setCheckingDnd] = useState(false);
   const [spotifyConnected, setSpotifyConnected] = useState(false);
   const [spotifyClientIdDraft, setSpotifyClientIdDraft] = useState("");
   const [spotifyPlaylists, setSpotifyPlaylists] = useState<SpotifyPlaylist[]>([]);
@@ -242,26 +238,16 @@ export function SettingsView() {
     setLoadingNotionDb(false);
   };
 
-  const refreshDndStatus = async () => {
-    setCheckingDnd(true);
-    try {
-      const state = await invoke<{ supported: boolean; enabled: boolean }>(
-        "get_focus_assist_state"
-      );
-      setDndState(state.supported, state.enabled);
-    } catch {
-      setDndState(false, false);
-    } finally {
-      setCheckingDnd(false);
-    }
-  };
-
-  const handleSpotifyConnect = () => {
+  const handleSpotifyConnect = async () => {
     const clientId = spotifyClientIdDraft.trim() || getClientId();
     setClientId(clientId);
     updateSetting("spotifyClientId", clientId);
-    window.open(getSpotifyAuthUrl(clientId), "_blank");
-    setSpotifyNotice("Spotify authorization opened in your browser.");
+    try {
+      await startSpotifyAuth(clientId);
+      setSpotifyNotice("Spotify authorization opened in your browser.");
+    } catch {
+      setSpotifyNotice("Couldn't open the browser for Spotify authorization.");
+    }
   };
 
   const handleSpotifyDisconnect = () => {
@@ -292,14 +278,40 @@ export function SettingsView() {
     setCheckingUpdates(true);
     setUpdateMessage("");
     try {
-      const version = await getVersion();
-      const checkedAt = new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-      setUpdateMessage(`You're up to date on v${version} (checked ${checkedAt}).`);
+      const [version, res] = await Promise.all([
+        getVersion(),
+        fetch("https://api.github.com/repos/SalamiTech/zoneflow-releases/releases?per_page=50", {
+          headers: { Accept: "application/vnd.github+json" },
+        }),
+      ]);
+      if (!res.ok) throw new Error(`GitHub ${res.status}`);
+      const releases = (await res.json()) as {
+        tag_name: string;
+        name: string | null;
+        html_url: string;
+        draft: boolean;
+        prerelease: boolean;
+      }[];
+      // Releases are newest-first; Windows builds are tagged/named with "windows".
+      const latest = releases.find(
+        (r) =>
+          !r.draft &&
+          !r.prerelease &&
+          `${r.tag_name} ${r.name ?? ""}`.toLowerCase().includes("windows")
+      );
+      if (!latest) {
+        setUpdateMessage("No Windows release yet.");
+        return;
+      }
+      const latestVersion = latest.tag_name.match(/\d+\.\d+\.\d+/)?.[0];
+      if (!latestVersion) throw new Error("Unrecognized release tag");
+      setUpdateMessage(
+        compareVersions(latestVersion, version) > 0
+          ? `Update available: v${latestVersion} (you have v${version}). Download: ${latest.html_url}`
+          : `You're up to date on v${version}.`
+      );
     } catch {
-      setUpdateMessage("Update check is unavailable in browser mode.");
+      setUpdateMessage("Couldn't check for updates.");
     } finally {
       setCheckingUpdates(false);
     }
@@ -470,7 +482,11 @@ export function SettingsView() {
               <SettingsToggle
                 label="Start on Login"
                 value={settings.autoStartOnLogin}
-                onChange={(v) => updateSetting("autoStartOnLogin", v)}
+                onChange={(v) =>
+                  (v ? enableAutostart() : disableAutostart())
+                    .then(() => updateSetting("autoStartOnLogin", v))
+                    .catch(console.error)
+                }
               />
             </SettingsSection>
 
@@ -657,26 +673,6 @@ export function SettingsView() {
                 value={settings.focusShieldEnabled}
                 onChange={(v) => updateSetting("focusShieldEnabled", v)}
               />
-              <SettingsToggle
-                label={`Auto DND ${dndSupported ? "(supported)" : "(fallback mode)"}`}
-                value={settings.shieldAutoDnd}
-                onChange={(v) => updateSetting("shieldAutoDnd", v)}
-              />
-              <div className="flex items-center justify-between rounded-lg bg-zf-surface-light px-3 py-2">
-                <span className="text-xs text-zf-text-secondary">DND status</span>
-                <span
-                  className={`text-xs font-semibold ${dndActive ? "text-zf-break" : "text-zf-text-secondary"}`}
-                >
-                  {dndActive ? "ON" : "OFF"}
-                </span>
-              </div>
-              <button
-                onClick={refreshDndStatus}
-                disabled={checkingDnd}
-                className="px-3 py-2 rounded-lg bg-zf-surface-light text-xs disabled:opacity-40"
-              >
-                {checkingDnd ? "Checking..." : "Refresh DND status"}
-              </button>
               <SettingsToggle
                 label="Track Distractions"
                 value={settings.shieldDistractionTracking}
@@ -1590,4 +1586,14 @@ function SettingsInput({
       />
     </div>
   );
+}
+
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
 }

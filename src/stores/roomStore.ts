@@ -34,6 +34,13 @@ interface RoomStoreState {
   clearSharedSpotify: () => void;
 }
 
+/** Map join_room RPC errors (P0002 room_not_found, P0001 room_full) to user-facing text. */
+function joinErrorMessage(error: { code?: string; message?: string }): string {
+  if (error.code === "P0002" || error.message?.includes("room_not_found")) return "Room not found";
+  if (error.code === "P0001" || error.message?.includes("room_full")) return "This room is full";
+  return "Couldn't join the room. Please try again.";
+}
+
 export const useRoomStore = create<RoomStoreState>((set, get) => ({
   currentRoom: null,
   myRooms: [],
@@ -62,14 +69,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
       return null;
     }
 
+    // `code` comes from a DB default and the host is added as a member by a trigger.
     const room = data as FocusRoom;
-
-    // Add host as member
-    await supabase.from("room_members").insert({
-      room_id: room.id,
-      user_id: user.id,
-      is_active: true,
-    });
 
     set({ currentRoom: room, loading: false });
     await get().fetchMyRooms();
@@ -83,34 +84,13 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     if (!user) return { error: "Not signed in" };
     set({ loading: true });
 
-    const { data: room } = await supabase
-      .from("focus_rooms")
-      .select("*")
-      .eq("code", code.toUpperCase())
-      .neq("status", "finished")
-      .single();
+    const { data: room, error } = await supabase.rpc("join_room", {
+      p_code: code.trim().toUpperCase(),
+    });
 
-    if (!room) {
+    if (error || !room) {
       set({ loading: false });
-      return { error: "Room not found" };
-    }
-
-    // Check if already a member
-    const { data: existing } = await supabase
-      .from("room_members")
-      .select("id")
-      .eq("room_id", room.id)
-      .eq("user_id", user.id)
-      .single();
-
-    if (existing) {
-      await supabase.from("room_members").update({ is_active: true, left_at: null }).eq("id", existing.id);
-    } else {
-      await supabase.from("room_members").insert({
-        room_id: room.id,
-        user_id: user.id,
-        is_active: true,
-      });
+      return { error: error ? joinErrorMessage(error) : "Room not found" };
     }
 
     set({ currentRoom: room as FocusRoom, loading: false });
@@ -124,10 +104,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     const { currentRoom } = get();
     if (!user || !currentRoom) return;
 
-    await supabase.from("room_members").update({
-      is_active: false,
-      left_at: new Date().toISOString(),
-    }).eq("room_id", currentRoom.id).eq("user_id", user.id);
+    // If the caller is the host, the server also finishes the room.
+    await supabase.rpc("leave_room", { p_room_id: currentRoom.id });
 
     get().unsubscribe();
     set({ currentRoom: null, members: [], sharedSpotifyTrack: null, lastSpotifySignal: null });
@@ -222,27 +200,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     const user = useAuthStore.getState().user;
     if (!user) return;
 
-    const { data: existing } = await supabase
-      .from("room_members")
-      .select("id")
-      .eq("room_id", room.id)
-      .eq("user_id", user.id)
-      .single();
+    const { data, error } = await supabase.rpc("join_room", { p_code: room.code });
+    if (error || !data) return;
 
-    if (existing) {
-      await supabase
-        .from("room_members")
-        .update({ is_active: true, left_at: null })
-        .eq("id", existing.id);
-    } else {
-      await supabase.from("room_members").insert({
-        room_id: room.id,
-        user_id: user.id,
-        is_active: true,
-      });
-    }
-
-    set({ currentRoom: room });
+    set({ currentRoom: data as FocusRoom });
     get().subscribeToRoom(room.id);
     await get().fetchMembers(room.id);
   },
@@ -259,7 +220,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     get().unsubscribe();
 
     const channel = supabase
-      .channel(`room:${roomId}`, {
+      .channel(`room-${roomId.toLowerCase()}`, {
         config: {
           broadcast: { self: false },
         },

@@ -87,16 +87,6 @@ export const AMBIENT_SOUNDS = [
 ] as const;
 
 // Focus Score labels (matches FocusScoreEngine.swift)
-export const FOCUS_SCORE_LABELS: Record<string, { min: number; label: string }> = {
-  exceptional: { min: 90, label: "Exceptional" },
-  excellent: { min: 80, label: "Excellent" },
-  great: { min: 70, label: "Great" },
-  good: { min: 60, label: "Good" },
-  building: { min: 50, label: "Building" },
-  developing: { min: 30, label: "Developing" },
-  starting: { min: 0, label: "Getting Started" },
-};
-
 export function getScoreLabel(score: number): string {
   if (score >= 90) return "Exceptional";
   if (score >= 80) return "Excellent";

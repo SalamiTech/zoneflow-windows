@@ -18,28 +18,38 @@ interface AuthState {
   updateProfile: (updates: Partial<Profile>) => Promise<void>;
 }
 
+// initialize() may be called twice (React StrictMode, tray window); share one run
+// and one auth listener.
+let initPromise: Promise<void> | null = null;
+let authSubscription: { unsubscribe: () => void } | null = null;
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   profile: null,
   loading: false,
   initialized: false,
 
-  initialize: async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user) {
-      set({ user: session.user });
-      await get().fetchProfile();
-    }
-    set({ initialized: true });
-
-    supabase.auth.onAuthStateChange((_event, session) => {
-      set({ user: session?.user ?? null });
+  initialize: () => {
+    initPromise ??= (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
       if (session?.user) {
-        get().fetchProfile();
-      } else {
-        set({ profile: null });
+        set({ user: session.user });
+        await get().fetchProfile();
       }
-    });
+      set({ initialized: true });
+
+      authSubscription?.unsubscribe();
+      authSubscription = supabase.auth.onAuthStateChange((_event, session) => {
+        set({ user: session?.user ?? null });
+        if (session?.user) {
+          // Defer: calling Supabase inside this callback can deadlock the auth lock.
+          setTimeout(() => get().fetchProfile(), 0);
+        } else {
+          set({ profile: null });
+        }
+      }).data.subscription;
+    })();
+    return initPromise;
   },
 
   signIn: async (email, password) => {
@@ -51,21 +61,24 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   signUp: async (email, password, displayName) => {
     set({ loading: true });
-    const { data, error } = await supabase.auth.signUp({ email, password });
-    if (error) {
-      set({ loading: false });
-      return { error: error.message };
-    }
-    if (data.user) {
-      await supabase.from("profiles").update({ display_name: displayName }).eq("id", data.user.id);
-    }
+    // The profile row (with display_name) is created by a DB trigger from user metadata.
+    const { error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        emailRedirectTo: "https://zoneflow.co/",
+        data: { display_name: displayName },
+      },
+    });
     set({ loading: false });
-    return { error: null };
+    return { error: error?.message ?? null };
   },
 
   requestPasswordReset: async (email) => {
     set({ loading: true });
-    const { error } = await supabase.auth.resetPasswordForEmail(email);
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: "https://zoneflow.co/auth/reset-password",
+    });
     set({ loading: false });
     return { error: error?.message ?? null };
   },
@@ -79,7 +92,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const { user } = get();
     if (!user) return;
     const { data } = await supabase.from("profiles").select("*").eq("id", user.id).single();
-    if (data) set({ profile: data as Profile });
+    if (!data) return;
+    // daily_stats dates are bucketed server-side using profiles.timezone.
+    if (!data.timezone) {
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const { error } = await supabase.from("profiles").update({ timezone }).eq("id", user.id);
+      if (!error) data.timezone = timezone;
+    }
+    set({ profile: data as Profile });
   },
 
   updateProfile: async (updates) => {

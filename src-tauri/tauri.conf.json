@@ -23,12 +23,28 @@
       }
     ],
     "security": {
-      "csp": null
-    },
-    "trayIcon": {
-      "iconPath": "icons/icon.png",
-      "iconAsTemplate": false,
-      "tooltip": "ZoneFlow"
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' asset: data: blob: https://i.scdn.co https://*.scdn.co https://*.spotifycdn.com",
+        "connect-src": "'self' ipc: http://ipc.localhost https://*.supabase.co wss://*.supabase.co https://api.spotify.com https://accounts.spotify.com https://api.github.com https://api.linear.app https://api.notion.com https://api.openai.com https://api.anthropic.com https://www.googleapis.com https://graph.microsoft.com",
+        "media-src": "'self' blob: data:",
+        "object-src": "'none'",
+        "base-uri": "'self'",
+        "frame-ancestors": "'none'"
+      },
+      "devCsp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' asset: data: blob: https://i.scdn.co https://*.scdn.co https://*.spotifycdn.com",
+        "connect-src": "'self' ipc: http://ipc.localhost https://*.supabase.co wss://*.supabase.co https://api.spotify.com https://accounts.spotify.com https://api.github.com https://api.linear.app https://api.notion.com https://api.openai.com https://api.anthropic.com https://www.googleapis.com https://graph.microsoft.com http://localhost:1420 ws://localhost:1420",
+        "media-src": "'self' blob: data:",
+        "object-src": "'none'",
+        "base-uri": "'self'",
+        "frame-ancestors": "'none'"
+      }
     }
   },
   "bundle": {
@@ -53,7 +69,9 @@
   "plugins": {
     "deep-link": {
       "desktop": {
-        "schemes": ["zoneflow"]
+        "schemes": [
+          "zoneflow"
+        ]
       }
     }
   }

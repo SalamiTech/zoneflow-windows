@@ -10,7 +10,7 @@ import {
   startPolling,
   stopPolling,
   isSpotifyConnected,
-  getSpotifyAuthUrl,
+  startSpotifyAuth,
   disconnectSpotify,
   FOCUS_PLAYLISTS,
 } from "../../services/spotify";
@@ -66,10 +66,7 @@ export function SpotifyWidget() {
           <span className="text-xs font-medium">Spotify</span>
         </div>
         <button
-          onClick={() => {
-            const url = getSpotifyAuthUrl();
-            window.open(url, "_blank");
-          }}
+          onClick={() => startSpotifyAuth().catch(console.error)}
           className="w-full py-2 rounded-lg bg-[#1DB954] text-black text-xs font-medium"
         >
           Connect Spotify

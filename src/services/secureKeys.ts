@@ -1,55 +1,33 @@
-import { appDataDir } from "@tauri-apps/api/path";
-import { Stronghold } from "@tauri-apps/plugin-stronghold";
+import { invoke } from "@tauri-apps/api/core";
 
-type SecretKey = "openai-admin-key" | "anthropic-api-key";
+// Secrets live in the OS credential store (Windows Credential Manager / macOS Keychain)
+// via the secret_* commands in lib.rs. Never write them to localStorage.
 
-const CLIENT = "zoneflow";
-const STORAGE_KEY = "zoneflow-stronghold-passphrase";
-let cachedStronghold: Stronghold | null = null;
-
-function getPassphrase() {
-  const existing = localStorage.getItem(STORAGE_KEY);
-  if (existing) return existing;
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  const passphrase = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  localStorage.setItem(STORAGE_KEY, passphrase);
-  return passphrase;
-}
-
-async function loadStronghold() {
-  if (cachedStronghold) return cachedStronghold;
-  const dir = await appDataDir();
-  cachedStronghold = await Stronghold.load(`${dir}zoneflow.stronghold`, getPassphrase());
-  return cachedStronghold;
-}
-
-async function getStore() {
-  const stronghold = await loadStronghold();
-  try {
-    return (await stronghold.loadClient(CLIENT)).getStore();
-  } catch {
-    return (await stronghold.createClient(CLIENT)).getStore();
-  }
-}
-
-export async function saveSecret(key: SecretKey, value: string) {
-  const store = await getStore();
-  if (!value.trim()) {
-    await store.remove(key);
+export async function saveSecret(key: string, value: string) {
+  const trimmed = value.trim();
+  if (trimmed) {
+    await invoke("secret_set", { key, value: trimmed });
   } else {
-    await store.insert(key, Array.from(new TextEncoder().encode(value.trim())));
+    await invoke("secret_delete", { key });
   }
-  await cachedStronghold?.save();
 }
 
-export async function loadSecret(key: SecretKey) {
-  const store = await getStore();
-  const bytes = await store.get(key);
-  if (!bytes) return "";
-  return new TextDecoder().decode(new Uint8Array(bytes));
+export async function loadSecret(key: string): Promise<string> {
+  try {
+    return (await invoke<string | null>("secret_get", { key })) ?? "";
+  } catch {
+    return "";
+  }
 }
 
-export async function hasSecret(key: SecretKey) {
+export async function hasSecret(key: string) {
   return (await loadSecret(key)).length > 0;
+}
+
+/** One-time migration: move a plaintext localStorage value into the credential store. */
+export async function migrateFromLocalStorage(storageKey: string, secretKey: string) {
+  const legacy = localStorage.getItem(storageKey);
+  if (legacy === null) return;
+  if (legacy.trim()) await saveSecret(secretKey, legacy);
+  localStorage.removeItem(storageKey);
 }

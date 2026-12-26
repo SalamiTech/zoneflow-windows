@@ -210,7 +210,6 @@ export interface AppSettings {
   ambientSound: string;
   ambientVolume: number;
   focusShieldEnabled: boolean;
-  shieldAutoDnd: boolean;
   shieldDistractionTracking: boolean;
   shieldBreakEnforcement: boolean;
   shieldFocusGate: boolean;

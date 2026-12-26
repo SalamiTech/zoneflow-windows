@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -8,17 +6,15 @@ use tauri::{
     Manager,
     PhysicalPosition, Position,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tauri_plugin_deep_link::DeepLinkExt;
 
 #[cfg(target_os = "windows")]
 use std::io::{Read, Write};
 #[cfg(target_os = "windows")]
+use serde_json::json;
+#[cfg(target_os = "windows")]
 use std::sync::Mutex;
-#[cfg(target_os = "windows")]
-use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
-#[cfg(target_os = "windows")]
-use winreg::RegKey;
 
 // --- Tray ---
 
@@ -87,9 +83,6 @@ struct TrayMenuPayload {
     date_label: String,
     timer_label: String,
     timer_running: bool,
-    timer_mode: String,
-    timer_display: String,
-    timer_progress: f64,
     task_lines: Vec<String>,
     remaining_task_count: u32,
     sessions: u32,
@@ -287,115 +280,84 @@ fn update_tray_menu(app: tauri::AppHandle, payload: TrayMenuPayload) -> Result<(
     Ok(())
 }
 
-#[tauri::command]
-fn set_focus_assist(enabled: bool) -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        // Windows "Do Not Disturb" / notification master toggle.
-        // 0 = disable toasts (quiet), 1 = enable toasts.
-        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        if let Ok(settings) = hkcu.open_subkey_with_flags(
-            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings",
-            KEY_READ | KEY_WRITE,
-        ) {
-            let value = if enabled { 0u32 } else { 1u32 };
-            settings
-                .set_value("NOC_GLOBAL_SETTING_TOASTS_ENABLED", &value)
-                .is_ok()
-        } else {
-            false
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = enabled;
-        false
-    }
-}
+// --- Secure storage (Windows Credential Manager / macOS Keychain) ---
+const KEYRING_SERVICE: &str = "co.zoneflow.app";
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FocusAssistState {
-    supported: bool,
-    enabled: bool,
+fn keyring_entry(key: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEYRING_SERVICE, key).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn get_focus_assist_state() -> FocusAssistState {
-    #[cfg(target_os = "windows")]
-    {
-        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        if let Ok(settings) = hkcu.open_subkey_with_flags(
-            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings",
-            KEY_READ,
-        ) {
-            let toasts_enabled = settings
-                .get_value::<u32, _>("NOC_GLOBAL_SETTING_TOASTS_ENABLED")
-                .unwrap_or(1);
-            // Focus Assist enabled when toasts are disabled.
-            FocusAssistState {
-                supported: true,
-                enabled: toasts_enabled == 0,
-            }
-        } else {
-            FocusAssistState {
-                supported: false,
-                enabled: false,
-            }
-        }
+async fn secret_set(key: String, value: String) -> Result<(), String> {
+    keyring_entry(&key)?
+        .set_password(&value)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn secret_get(key: String) -> Result<Option<String>, String> {
+    match keyring_entry(&key)?.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(e.to_string()),
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        FocusAssistState {
-            supported: false,
-            enabled: false,
-        }
+}
+
+#[tauri::command]
+async fn secret_delete(key: String) -> Result<(), String> {
+    match keyring_entry(&key)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.to_string()),
     }
 }
 
 // --- Discord Rich Presence (Windows named pipe IPC) ---
+#[cfg(target_os = "windows")]
 const DISCORD_APP_ID: &str = "1504022254055329883";
 
 #[cfg(target_os = "windows")]
 static DISCORD_PIPE: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
+/// Discord IPC frame: opcode (u32 LE) + length (u32 LE) + JSON body.
+#[cfg(target_os = "windows")]
+fn discord_frame(opcode: u32, payload: &serde_json::Value) -> Vec<u8> {
+    let body = payload.to_string();
+    let mut buf = Vec::with_capacity(8 + body.len());
+    buf.extend_from_slice(&opcode.to_le_bytes());
+    buf.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    buf.extend_from_slice(body.as_bytes());
+    buf
+}
+
 #[tauri::command]
-fn discord_connect() -> bool {
+async fn discord_connect() -> bool {
     #[cfg(target_os = "windows")]
     {
-        // Try discord-ipc-0 through discord-ipc-9
-        for i in 0..10 {
-            let pipe_path = format!(r"\\.\pipe\discord-ipc-{}", i);
-            if let Ok(file) = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&pipe_path)
-            {
-                // Send handshake (opcode 0)
-                let handshake = format!(r#"{{"v":1,"client_id":"{}"}}"#, DISCORD_APP_ID);
-                let mut pipe = DISCORD_PIPE.lock().unwrap();
-
-                // Write header: opcode (4 bytes LE) + length (4 bytes LE)
-                let mut buf = Vec::new();
-                buf.extend_from_slice(&0u32.to_le_bytes()); // opcode 0 = handshake
-                buf.extend_from_slice(&(handshake.len() as u32).to_le_bytes());
-                buf.extend_from_slice(handshake.as_bytes());
-
-                let mut f = file;
-                if f.write_all(&buf).is_ok() {
-                    // Read response
+        tauri::async_runtime::spawn_blocking(|| {
+            let handshake = discord_frame(0, &json!({ "v": 1, "client_id": DISCORD_APP_ID }));
+            for i in 0..10 {
+                let pipe_path = format!(r"\\.\pipe\discord-ipc-{}", i);
+                let Ok(mut pipe) = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&pipe_path)
+                else {
+                    continue;
+                };
+                if pipe.write_all(&handshake).is_ok() {
                     let mut resp = [0u8; 2048];
-                    let _ = f.read(&mut resp);
-                    *pipe = Some(f);
+                    let _ = pipe.read(&mut resp);
+                    *DISCORD_PIPE.lock().unwrap_or_else(|e| e.into_inner()) = Some(pipe);
                     return true;
                 }
             }
-        }
-        false
+            false
+        })
+        .await
+        .unwrap_or(false)
     }
     #[cfg(not(target_os = "windows"))]
     {
-        // macOS/Linux: try Unix socket /tmp/discord-ipc-0
         false
     }
 }
@@ -404,41 +366,45 @@ fn discord_connect() -> bool {
 fn discord_disconnect() {
     #[cfg(target_os = "windows")]
     {
-        let mut pipe = DISCORD_PIPE.lock().unwrap();
-        *pipe = None;
+        *DISCORD_PIPE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
 #[tauri::command]
-fn discord_set_activity(state: String, details: String, end_timestamp: u64) {
+async fn discord_set_activity(state: String, details: String, end_timestamp: u64) {
     #[cfg(target_os = "windows")]
     {
-        let mut pipe_guard = DISCORD_PIPE.lock().unwrap();
-        if let Some(ref mut pipe) = *pipe_guard {
-            let timestamps = if end_timestamp > 0 {
-                format!(r#","timestamps":{{"end":{}}}"#, end_timestamp)
-            } else {
-                String::new()
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let mut guard = DISCORD_PIPE.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(pipe) = guard.as_mut() else {
+                return;
             };
 
-            let payload = format!(
-                r#"{{"cmd":"SET_ACTIVITY","args":{{"pid":{},"activity":{{"state":"{}","details":"{}","assets":{{"large_image":"zoneflow","large_text":"ZoneFlow"}}{}}}}}"nonce":"{}"}}"#,
-                std::process::id(),
-                state,
-                details,
-                timestamps,
-                uuid_v4()
+            let mut activity = json!({
+                "state": state,
+                "details": details,
+                "assets": { "large_image": "zoneflow", "large_text": "ZoneFlow" },
+            });
+            if end_timestamp > 0 {
+                activity["timestamps"] = json!({ "end": end_timestamp });
+            }
+            let frame = discord_frame(
+                1,
+                &json!({
+                    "cmd": "SET_ACTIVITY",
+                    "args": { "pid": std::process::id(), "activity": activity },
+                    "nonce": uuid::Uuid::new_v4().to_string(),
+                }),
             );
 
-            let mut buf = Vec::new();
-            buf.extend_from_slice(&1u32.to_le_bytes()); // opcode 1 = frame
-            buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-            buf.extend_from_slice(payload.as_bytes());
-
-            let _ = pipe.write_all(&buf);
+            if pipe.write_all(&frame).is_err() {
+                *guard = None;
+                return;
+            }
             let mut resp = [0u8; 2048];
             let _ = pipe.read(&mut resp);
-        }
+        })
+        .await;
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -446,19 +412,14 @@ fn discord_set_activity(state: String, details: String, end_timestamp: u64) {
     }
 }
 
-fn uuid_v4() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    format!("{:032x}", now)
-}
-
 // --- Deep link handler ---
 // Handles zoneflow://spotify/callback?code=... for Spotify OAuth
 
 fn forward_deep_link(app: &tauri::AppHandle, url: &str) {
+    // Only our own scheme; the webview validates the path further.
+    if !url.starts_with("zoneflow://") || url.len() > 2048 {
+        return;
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.set_focus();
@@ -478,17 +439,15 @@ fn handle_deep_link(app: tauri::AppHandle, url: String) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Must be registered first. With the `deep-link` feature, URLs passed to a
+        // second instance are forwarded to the running one's on_open_url handler.
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            show_main_window(app);
+        }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec![]),
-        ))
-        .plugin(tauri_plugin_stronghold::Builder::new(|password| {
-            password.as_bytes().to_vec()
-        })
-        .build())
+        .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_store::Builder::default().build())
         .setup(|app| {
             #[cfg(any(windows, target_os = "linux"))]
@@ -538,8 +497,11 @@ pub fn run() {
             let menu = Menu::with_items(app, &[&show, &quit])?;
 
             // Create tray icon
-            TrayIconBuilder::with_id("main-tray")
-                .icon(app.default_window_icon().unwrap().clone())
+            let mut tray_builder = TrayIconBuilder::with_id("main-tray");
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            tray_builder
                 .menu(&menu)
                 .tooltip("ZoneFlow")
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -594,8 +556,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_tray_title,
             update_tray_menu,
-            set_focus_assist,
-            get_focus_assist_state,
+            secret_set,
+            secret_get,
+            secret_delete,
             open_main_window,
             close_tray_popover,
             emit_tray_action,

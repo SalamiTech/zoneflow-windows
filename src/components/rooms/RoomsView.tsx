@@ -308,7 +308,7 @@ export function RoomsView() {
             type="text"
             value={joinCode}
             onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-            placeholder="Enter room code (e.g., FF-TIGER-42)"
+            placeholder="Enter room code"
             className="w-full bg-zf-bg border border-zf-divider rounded-lg px-4 py-2.5 text-sm text-white outline-none focus:border-zf-accent/50 mb-3 font-mono"
           />
           {error && <p className="text-xs text-zf-danger mb-2">{error}</p>}

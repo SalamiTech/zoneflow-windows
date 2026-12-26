@@ -80,9 +80,10 @@ info "Release version: v${NEW_VERSION}"
 if [ "$NEW_VERSION" != "$CURRENT_VERSION" ]; then
     info "Bumping version to ${NEW_VERSION}..."
 
-    # Cargo.toml (first version = line)
-    sed -i.bak "0,/^version = \"${CURRENT_VERSION}\"/s//version = \"${NEW_VERSION}\"/" "$CARGO_TOML"
-    rm -f "${CARGO_TOML}.bak"
+    # Cargo.toml (first version = line only; portable across BSD/GNU)
+    awk -v cur="version = \"${CURRENT_VERSION}\"" -v new="version = \"${NEW_VERSION}\"" \
+        '!done && $0 == cur { $0 = new; done = 1 } { print }' "$CARGO_TOML" > "${CARGO_TOML}.tmp"
+    mv "${CARGO_TOML}.tmp" "$CARGO_TOML"
 
     # tauri.conf.json
     sed -i.bak "s/\"version\": \"${CURRENT_VERSION}\"/\"version\": \"${NEW_VERSION}\"/" "$TAURI_CONF"

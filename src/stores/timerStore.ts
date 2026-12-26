@@ -6,6 +6,8 @@ import {
   DEFAULT_LONG_BREAK_DURATION,
   DEFAULT_SESSIONS_BEFORE_LONG_BREAK,
 } from "../lib/constants";
+import { useSettingsStore } from "./settingsStore";
+import { useStatsStore } from "./statsStore";
 
 interface TimerStoreState {
   state: TimerState;
@@ -14,6 +16,8 @@ interface TimerStoreState {
   totalDuration: number;
   sessionCount: number;
   consecutiveSessions: number;
+  /** Epoch ms when the running timer hits zero; null unless running. */
+  endAt: number | null;
 
   focusDuration: number;
   breakDuration: number;
@@ -37,10 +41,28 @@ interface TimerStoreState {
   progress: () => number;
 }
 
+type SetState = (partial: Partial<TimerStoreState>) => void;
+
+const PERSIST_KEY = "zoneflow-timer";
+const PERSISTED_FIELDS = [
+  "state",
+  "mode",
+  "timeRemaining",
+  "totalDuration",
+  "sessionCount",
+  "consecutiveSessions",
+  "endAt",
+] as const;
+type PersistedTimer = Pick<TimerStoreState, (typeof PERSISTED_FIELDS)[number]>;
+
 function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
   return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+}
+
+function secondsUntil(endAt: number): number {
+  return Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
 }
 
 export const useTimerStore = create<TimerStoreState>((set, get) => ({
@@ -50,6 +72,7 @@ export const useTimerStore = create<TimerStoreState>((set, get) => ({
   totalDuration: DEFAULT_FOCUS_DURATION,
   sessionCount: 0,
   consecutiveSessions: 0,
+  endAt: null,
 
   focusDuration: DEFAULT_FOCUS_DURATION,
   breakDuration: DEFAULT_BREAK_DURATION,
@@ -59,26 +82,27 @@ export const useTimerStore = create<TimerStoreState>((set, get) => ({
   intervalId: null,
 
   start: () => {
-    const { state, intervalId } = get();
+    const { state, intervalId, timeRemaining } = get();
     if (state === "running") return;
     if (intervalId) clearInterval(intervalId);
 
     const id = setInterval(() => get().tick(), 1000);
-    set({ state: "running", intervalId: id });
+    set({ state: "running", endAt: Date.now() + timeRemaining * 1000, intervalId: id });
   },
 
   pause: () => {
-    const { intervalId } = get();
+    const { intervalId, endAt, state } = get();
+    if (state !== "running") return;
     if (intervalId) clearInterval(intervalId);
-    set({ state: "paused", intervalId: null });
+    set({
+      state: "paused",
+      timeRemaining: endAt ? secondsUntil(endAt) : get().timeRemaining,
+      endAt: null,
+      intervalId: null,
+    });
   },
 
-  resume: () => {
-    const { intervalId } = get();
-    if (intervalId) clearInterval(intervalId);
-    const id = setInterval(() => get().tick(), 1000);
-    set({ state: "running", intervalId: id });
-  },
+  resume: () => get().start(),
 
   reset: () => {
     const { intervalId, focusDuration } = get();
@@ -88,28 +112,38 @@ export const useTimerStore = create<TimerStoreState>((set, get) => ({
       mode: "focus",
       timeRemaining: focusDuration,
       totalDuration: focusDuration,
+      endAt: null,
       intervalId: null,
     });
   },
 
+  // Moves to the next mode without counting the current one as completed.
   skip: () => {
-    const { intervalId } = get();
+    const { intervalId, mode, breakDuration, focusDuration } = get();
     if (intervalId) clearInterval(intervalId);
-    set({ intervalId: null });
-    // Trigger transition as if timer completed
-    const store = get();
-    handleSessionComplete(store, set);
+    const nextMode: TimerMode = mode === "focus" ? "break" : "focus";
+    const nextDuration = nextMode === "focus" ? focusDuration : breakDuration;
+    set({
+      state: "idle",
+      mode: nextMode,
+      timeRemaining: nextDuration,
+      totalDuration: nextDuration,
+      endAt: null,
+      intervalId: null,
+    });
   },
 
   tick: () => {
-    const { timeRemaining } = get();
-    if (timeRemaining <= 1) {
+    const { endAt, state } = get();
+    if (state !== "running" || !endAt) return;
+    const remaining = secondsUntil(endAt);
+    if (remaining === 0) {
       const { intervalId } = get();
       if (intervalId) clearInterval(intervalId);
-      set({ timeRemaining: 0, intervalId: null });
+      set({ timeRemaining: 0, endAt: null, intervalId: null });
       handleSessionComplete(get(), set);
-    } else {
-      set({ timeRemaining: timeRemaining - 1 });
+    } else if (remaining !== get().timeRemaining) {
+      set({ timeRemaining: remaining });
     }
   },
 
@@ -121,16 +155,9 @@ export const useTimerStore = create<TimerStoreState>((set, get) => ({
       longBreakDuration: longBrk,
     };
     if (state === "idle") {
-      if (mode === "focus") {
-        updates.timeRemaining = focus;
-        updates.totalDuration = focus;
-      } else if (mode === "break") {
-        updates.timeRemaining = brk;
-        updates.totalDuration = brk;
-      } else {
-        updates.timeRemaining = longBrk;
-        updates.totalDuration = longBrk;
-      }
+      const duration = mode === "focus" ? focus : mode === "break" ? brk : longBrk;
+      updates.timeRemaining = duration;
+      updates.totalDuration = duration;
     }
     set(updates);
   },
@@ -150,6 +177,7 @@ export const useTimerStore = create<TimerStoreState>((set, get) => ({
       mode: "focus",
       timeRemaining: focus,
       totalDuration: focus,
+      endAt: null,
       intervalId: null,
     });
   },
@@ -162,30 +190,71 @@ export const useTimerStore = create<TimerStoreState>((set, get) => ({
   },
 }));
 
-function handleSessionComplete(
-  store: TimerStoreState,
-  set: (partial: Partial<TimerStoreState>) => void
-) {
-  const { mode, consecutiveSessions, sessionsBeforeLongBreak, breakDuration, longBreakDuration, focusDuration, sessionCount } = store;
+/**
+ * Restore a running/paused timer saved by a previous launch and keep persisting it.
+ * Call once from the main window only (after auth is ready, so a session that
+ * finished while the app was closed can still be recorded).
+ */
+export function restoreTimer() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PERSIST_KEY) ?? "null") as PersistedTimer | null;
+    if (saved && (saved.state === "running" || saved.state === "paused")) {
+      const store = useTimerStore.getState();
+      useTimerStore.setState({ ...saved, state: "paused", endAt: null });
+      if (saved.state === "running" && saved.endAt) {
+        const remaining = secondsUntil(saved.endAt);
+        useTimerStore.setState({ timeRemaining: remaining, endAt: saved.endAt });
+        if (remaining === 0) {
+          useTimerStore.setState({ state: "idle", endAt: null });
+          handleSessionComplete(useTimerStore.getState(), useTimerStore.setState);
+        } else {
+          // start() recomputes endAt from the remaining seconds (same deadline, rounded up).
+          store.start();
+        }
+      }
+    }
+  } catch {
+    localStorage.removeItem(PERSIST_KEY);
+  }
+
+  useTimerStore.subscribe((s, prev) => {
+    if (PERSISTED_FIELDS.some((key) => key !== "timeRemaining" && s[key] !== prev[key]) || s.state === "paused") {
+      const snapshot = Object.fromEntries(PERSISTED_FIELDS.map((key) => [key, s[key]]));
+      localStorage.setItem(PERSIST_KEY, JSON.stringify(snapshot));
+    }
+  });
+}
+
+function handleSessionComplete(store: TimerStoreState, set: SetState) {
+  const {
+    mode,
+    consecutiveSessions,
+    sessionsBeforeLongBreak,
+    breakDuration,
+    longBreakDuration,
+    focusDuration,
+    sessionCount,
+    totalDuration,
+  } = store;
+  const settings = useSettingsStore.getState().settings;
 
   if (mode === "focus") {
     const newConsecutive = consecutiveSessions + 1;
-    const newCount = sessionCount + 1;
     const isLongBreak = newConsecutive >= sessionsBeforeLongBreak;
-    const nextMode: TimerMode = isLongBreak ? "longBreak" : "break";
     const nextDuration = isLongBreak ? longBreakDuration : breakDuration;
 
     set({
       state: "idle",
-      mode: nextMode,
+      mode: isLongBreak ? "longBreak" : "break",
       timeRemaining: nextDuration,
       totalDuration: nextDuration,
-      sessionCount: newCount,
+      sessionCount: sessionCount + 1,
       consecutiveSessions: isLongBreak ? 0 : newConsecutive,
     });
 
-    // Send notification
+    useStatsStore.getState().recordSession("focus", totalDuration);
     sendNotification("Focus Complete!", `Time for a ${isLongBreak ? "long " : ""}break.`);
+    if (settings.autoStartBreak) useTimerStore.getState().start();
   } else {
     set({
       state: "idle",
@@ -194,6 +263,26 @@ function handleSessionComplete(
       totalDuration: focusDuration,
     });
     sendNotification("Break Over!", "Ready to focus again?");
+    if (settings.autoStartFocus) useTimerStore.getState().start();
+  }
+
+  if (settings.soundEnabled) playChime();
+}
+
+function playChime() {
+  try {
+    const ctx = new AudioContext();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.frequency.value = 880;
+    gain.gain.setValueAtTime(0.2, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.8);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.8);
+    osc.onended = () => ctx.close();
+  } catch {
+    // Audio unavailable
   }
 }
 

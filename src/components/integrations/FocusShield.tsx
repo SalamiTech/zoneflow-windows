@@ -1,22 +1,29 @@
 import { useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useTimerStore } from "../../stores/timerStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useFocusShieldStore } from "../../stores/focusShieldStore";
+
+// A blur only counts as a distraction if focus hasn't come back to ZoneFlow
+// (main window or tray popover) within this window.
+const BLUR_GRACE_MS = 1000;
+
+async function focusIsStillOurs(): Promise<boolean> {
+  if (document.hasFocus()) return true;
+  try {
+    const tray = await WebviewWindow.getByLabel("tray-popover");
+    return !!tray && (await tray.isVisible());
+  } catch {
+    return false;
+  }
+}
 
 export function FocusShieldEngine() {
   const timerState = useTimerStore((s) => s.state);
   const timerMode = useTimerStore((s) => s.mode);
   const settings = useSettingsStore((s) => s.settings);
-  const {
-    isActive,
-    distractionCount,
-    activate,
-    deactivate,
-    registerDistraction,
-    openFocusGate,
-    setDndState,
-  } = useFocusShieldStore();
+  const { isActive, activate, deactivate, registerDistraction, openFocusGate } =
+    useFocusShieldStore();
 
   const shieldShouldBeActive =
     settings.focusShieldEnabled && timerState === "running" && timerMode === "focus";
@@ -29,54 +36,36 @@ export function FocusShieldEngine() {
     }
   }, [shieldShouldBeActive, isActive, activate, deactivate]);
 
-  const checkFocusAssistState = () =>
-    invoke<{ supported: boolean; enabled: boolean }>("get_focus_assist_state")
-      .then((state) => setDndState(state.supported, state.enabled))
-      .catch(() => setDndState(false, false));
-
-  useEffect(() => {
-    checkFocusAssistState();
-  }, []);
-
-  useEffect(() => {
-    if (!settings.shieldAutoDnd) return;
-    if (!shieldShouldBeActive && !isActive) return;
-
-    invoke<boolean>("set_focus_assist", { enabled: shieldShouldBeActive })
-      .then(() => checkFocusAssistState())
-      .catch(() => setDndState(false, false));
-  }, [settings.shieldAutoDnd, shieldShouldBeActive, isActive, setDndState]);
-
   useEffect(() => {
     if (!isActive || !settings.shieldDistractionTracking) return;
 
-    const handleDistraction = () => {
-      registerDistraction("App Switch");
-      if (settings.shieldFocusGate && distractionCount + 1 >= 3) {
-        openFocusGate();
-      }
+    let pending: ReturnType<typeof setTimeout> | null = null;
+
+    const handleBlur = () => {
+      if (pending) return; // blur + visibilitychange for the same switch count once
+      pending = setTimeout(async () => {
+        pending = null;
+        if (await focusIsStillOurs()) return;
+        registerDistraction("App Switch");
+        const { distractionCount } = useFocusShieldStore.getState();
+        if (settings.shieldFocusGate && distractionCount >= 3) {
+          openFocusGate();
+        }
+      }, BLUR_GRACE_MS);
     };
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        handleDistraction();
-      }
+      if (document.visibilityState === "hidden") handleBlur();
     };
 
-    window.addEventListener("blur", handleDistraction);
+    window.addEventListener("blur", handleBlur);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
-      window.removeEventListener("blur", handleDistraction);
+      if (pending) clearTimeout(pending);
+      window.removeEventListener("blur", handleBlur);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [
-    isActive,
-    settings.shieldDistractionTracking,
-    settings.shieldFocusGate,
-    distractionCount,
-    registerDistraction,
-    openFocusGate,
-  ]);
+  }, [isActive, settings.shieldDistractionTracking, settings.shieldFocusGate, registerDistraction, openFocusGate]);
 
   return null;
 }

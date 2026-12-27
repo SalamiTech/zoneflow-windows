@@ -10,9 +10,6 @@ export function TasksView() {
     tasks,
     workspaces,
     selectedWorkspaceId,
-    loading,
-    fetchTasks,
-    fetchWorkspaces,
     addTask,
     toggleTask,
     deleteTask,
@@ -26,13 +23,6 @@ export function TasksView() {
   const [newTaskWorkspaceId, setNewTaskWorkspaceId] = useState<string | null>(null);
   const [taskFilter, setTaskFilter] = useState<TaskFilter>("all");
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (user) {
-      fetchTasks();
-      fetchWorkspaces();
-    }
-  }, [user]);
 
   useEffect(() => {
     setNewTaskWorkspaceId(selectedWorkspaceId);
@@ -88,14 +78,6 @@ export function TasksView() {
     await reorderTasks(nextGlobalIds);
   };
 
-  if (!user) {
-    return (
-      <div className="flex items-center justify-center h-full text-zf-text-secondary">
-        Sign in to manage tasks across devices
-      </div>
-    );
-  }
-
   return (
     <div className="flex h-full">
       <div className="flex-1 p-6 overflow-y-auto">
@@ -103,6 +85,7 @@ export function TasksView() {
           <h1 className="text-xl font-bold">Tasks</h1>
           <p className="text-sm text-zf-text-secondary mb-5">
             {completedCount}/{workspaceTasks.length} completed today
+            {!user && " · Sign in to sync across devices"}
           </p>
 
           {/* Segmented filter */}
@@ -205,63 +188,57 @@ export function TasksView() {
           </form>
 
           {/* Active tasks */}
-          {loading ? (
-            <div className="text-center text-zf-text-secondary py-8">Loading...</div>
-          ) : (
-            <>
-              <div className="space-y-1">
-                {activeTasks.map((task) => (
+          <div className="space-y-1">
+            {activeTasks.map((task) => (
+              <TaskItem
+                key={task.id}
+                draggable={taskFilter !== "completed"}
+                text={task.text}
+                isDone={false}
+                workspaceColor={workspaces.find((w) => w.id === task.workspace_id)?.color_hex}
+                onDragStart={() => setDraggingTaskId(task.id)}
+                onDrop={() => handleReorder(task.id)}
+                onDragEnd={() => setDraggingTaskId(null)}
+                onToggle={() => toggleTask(task.id)}
+                onDelete={() => deleteTask(task.id)}
+              />
+            ))}
+          </div>
+
+          {displayTasks.length === 0 && (
+            <EmptyState
+              icon={taskFilter === "completed" ? <Sparkles size={20} /> : <PartyPopper size={20} />}
+              title={
+                taskFilter === "completed"
+                  ? "No completed tasks yet"
+                  : "Everything is done"
+              }
+              subtitle={
+                taskFilter === "completed"
+                  ? "Completed tasks will appear here."
+                  : "You are caught up. Add a new task to keep momentum."
+              }
+            />
+          )}
+
+          {/* Completed tasks */}
+          {doneTasks.length > 0 && (
+            <div className="mt-6">
+              <h3 className="text-[10px] font-bold tracking-widest text-zf-text-secondary mb-3">
+                COMPLETED ({doneTasks.length})
+              </h3>
+              <div className="space-y-1 opacity-50">
+                {doneTasks.map((task) => (
                   <TaskItem
                     key={task.id}
-                    draggable={taskFilter !== "completed"}
                     text={task.text}
-                    isDone={false}
-                    workspaceColor={workspaces.find((w) => w.id === task.workspace_id)?.color_hex}
-                    onDragStart={() => setDraggingTaskId(task.id)}
-                    onDrop={() => handleReorder(task.id)}
-                    onDragEnd={() => setDraggingTaskId(null)}
+                    isDone={true}
                     onToggle={() => toggleTask(task.id)}
                     onDelete={() => deleteTask(task.id)}
                   />
                 ))}
               </div>
-
-              {displayTasks.length === 0 && (
-                <EmptyState
-                  icon={taskFilter === "completed" ? <Sparkles size={20} /> : <PartyPopper size={20} />}
-                  title={
-                    taskFilter === "completed"
-                      ? "No completed tasks yet"
-                      : "Everything is done"
-                  }
-                  subtitle={
-                    taskFilter === "completed"
-                      ? "Completed tasks will appear here."
-                      : "You are caught up. Add a new task to keep momentum."
-                  }
-                />
-              )}
-
-              {/* Completed tasks */}
-              {doneTasks.length > 0 && (
-                <div className="mt-6">
-                  <h3 className="text-[10px] font-bold tracking-widest text-zf-text-secondary mb-3">
-                    COMPLETED ({doneTasks.length})
-                  </h3>
-                  <div className="space-y-1 opacity-50">
-                    {doneTasks.map((task) => (
-                      <TaskItem
-                        key={task.id}
-                        text={task.text}
-                        isDone={true}
-                        onToggle={() => toggleTask(task.id)}
-                        onDelete={() => deleteTask(task.id)}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
+            </div>
           )}
         </div>
       </div>

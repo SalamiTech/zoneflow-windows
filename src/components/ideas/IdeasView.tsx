@@ -13,8 +13,6 @@ export function IdeasView() {
     setNewIdea("");
   };
 
-  const activeIdeas = ideas.filter((i) => !i.converted_to_task);
-
   return (
     <div className="p-6 h-full overflow-y-auto">
       <div className="max-w-xl mx-auto">
@@ -41,14 +39,14 @@ export function IdeasView() {
           </button>
         </form>
 
-        {activeIdeas.length === 0 ? (
+        {ideas.length === 0 ? (
           <div className="flex flex-col items-center gap-3 py-12 text-zf-text-secondary">
             <Lightbulb size={32} />
             <p className="text-sm">No ideas yet. Capture one above!</p>
           </div>
         ) : (
           <div className="space-y-2">
-            {activeIdeas.map((idea) => (
+            {ideas.map((idea) => (
               <div
                 key={idea.id}
                 className="group flex items-start gap-3 p-3 bg-zf-surface rounded-lg"

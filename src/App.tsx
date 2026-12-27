@@ -16,7 +16,9 @@ import { useTaskStore } from "./stores/taskStore";
 import { useAIRateLimitStore, type AIProviderId } from "./stores/aiRateLimitStore";
 import { useAIAPIMonitorStore } from "./stores/aiAPIMonitorStore";
 import { initDeepLinkHandler } from "./services/deeplink";
+import { TRAY_ADD_TASK_PREFIX } from "./services/tray";
 import { initSpotifyTokens } from "./services/spotify";
+import { startSync, stopSync } from "./services/sync";
 import type { SidebarTab } from "./types";
 
 const isTrayMode = new URLSearchParams(window.location.search).get("tray") === "1";
@@ -35,8 +37,6 @@ function MainApp() {
   const setSessionsBeforeLongBreak = useTimerStore((s) => s.setSessionsBeforeLongBreak);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const setQuickCaptureOpen = useAppStore((s) => s.setQuickCaptureOpen);
-  const fetchTasks = useTaskStore((s) => s.fetchTasks);
-  const fetchWorkspaces = useTaskStore((s) => s.fetchWorkspaces);
   const aiRateLimitConfigured = useAIRateLimitStore((s) => s.chatgpt.isEnabled || s.claude.isEnabled);
   const aiAPIConfigured = useAIAPIMonitorStore((s) => s.openAIEnabled || s.anthropicEnabled);
 
@@ -85,13 +85,11 @@ function MainApp() {
     }
   }, [initialized]);
 
-  // Prefetch task/workspace data for tray and timer side panels
+  // Account sync runs only here (never in the tray window). Sign-out stops it; local data stays.
   useEffect(() => {
-    if (user) {
-      fetchTasks();
-      fetchWorkspaces();
-    }
-  }, [user, fetchTasks, fetchWorkspaces]);
+    if (user) startSync(user.id);
+    else stopSync();
+  }, [user?.id]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -209,6 +207,10 @@ function MainApp() {
             setActiveTab("timer");
           } else if (action === "open_tasks") {
             setActiveTab("tasks");
+          } else if (action.startsWith(TRAY_ADD_TASK_PREFIX)) {
+            // The tray window doesn't own task data; it forwards quick-add here.
+            const { text, workspaceId } = JSON.parse(action.slice(TRAY_ADD_TASK_PREFIX.length));
+            useTaskStore.getState().addTask(text, workspaceId);
           } else if (action === "quick_capture") {
             setActiveTab("tasks");
             setQuickCaptureOpen(true);

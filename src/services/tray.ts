@@ -1,5 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
+/** tray-action payload prefix for "add_task:{text, workspaceId}" sent by the tray popover. */
+export const TRAY_ADD_TASK_PREFIX = "add_task:";
+
 export interface TrayMenuPayload {
   greeting: string;
   dateLabel: string;

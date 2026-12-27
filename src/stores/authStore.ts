@@ -1,7 +1,19 @@
 import { create } from "zustand";
-import type { User } from "@supabase/supabase-js";
+import { isAuthRetryableFetchError, type User } from "@supabase/supabase-js";
 import type { Profile } from "../types";
 import { supabase } from "../services/supabase";
+import { SUPABASE_URL } from "../lib/constants";
+
+/** supabase-js's default storage key; read only when the network is down at launch. */
+const AUTH_STORAGE_KEY = `sb-${new URL(SUPABASE_URL).hostname.split(".")[0]}-auth-token`;
+
+function storedSessionUser(): User | null {
+  try {
+    return (JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) ?? "null")?.user as User) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 interface AuthState {
   user: User | null;
@@ -31,21 +43,27 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   initialize: () => {
     initPromise ??= (async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.user) {
-        set({ user: session.user });
+      const { data: { session }, error } = await supabase.auth.getSession();
+      // An expired token that can't refresh because we're offline is not a sign-out:
+      // supabase-js keeps the session and retries, so keep showing the user.
+      const user =
+        session?.user ?? (error && isAuthRetryableFetchError(error) ? storedSessionUser() : null);
+      if (user) {
+        set({ user });
         await get().fetchProfile();
       }
       set({ initialized: true });
 
       authSubscription?.unsubscribe();
-      authSubscription = supabase.auth.onAuthStateChange((_event, session) => {
-        set({ user: session?.user ?? null });
-        if (session?.user) {
+      // Only SIGNED_OUT (emitted when the session is definitively gone) clears the user;
+      // a null INITIAL_SESSION from a failed offline refresh is ignored.
+      authSubscription = supabase.auth.onAuthStateChange((event, session) => {
+        if (event === "SIGNED_OUT") {
+          set({ user: null, profile: null });
+        } else if (session?.user) {
+          set({ user: session.user });
           // Defer: calling Supabase inside this callback can deadlock the auth lock.
           setTimeout(() => get().fetchProfile(), 0);
-        } else {
-          set({ profile: null });
         }
       }).data.subscription;
     })();

@@ -16,7 +16,7 @@ export interface Workspace {
   user_id: string;
   name: string;
   color_hex: string;
-  icon: string;
+  icon: string | null;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -135,8 +135,10 @@ export interface Idea {
   id: string;
   user_id: string;
   text: string;
+  /** DB timer_mode the idea was captured in. */
+  mode: "focus" | "break" | "long_break";
+  workspace_id: string | null;
   created_at: string;
-  converted_to_task: boolean;
 }
 
 // Badge
@@ -235,6 +237,8 @@ export interface Alert {
   source: AlertSource;
   scheduledDate?: string;
   externalId?: string;
+  /** Preserved from the server row (macOS uses SF Symbol names). */
+  icon?: string;
   createdAt: string;
 }
 

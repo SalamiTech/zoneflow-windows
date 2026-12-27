@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTaskStore } from "../../stores/taskStore";
-import { useAuthStore } from "../../stores/authStore";
 import {
   loadTraySnapshot,
+  TRAY_ADD_TASK_PREFIX,
   type TrayMenuPayload,
 } from "../../services/tray";
 import { TimerRing } from "../timer/TimerRing";
@@ -32,18 +32,14 @@ export function TrayPopoverWindow() {
   const [snapshot, setSnapshot] = useState<TrayMenuPayload>(() => loadTraySnapshot() ?? defaultSnapshot());
   const [taskText, setTaskText] = useState("");
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
-  const { initialize, initialized } = useAuthStore();
   const workspaces = useTaskStore((s) => s.workspaces);
-  const fetchWorkspaces = useTaskStore((s) => s.fetchWorkspaces);
-  const addTask = useTaskStore((s) => s.addTask);
+  const reloadFromStorage = useTaskStore((s) => s.reloadFromStorage);
 
+  // The main window owns task data; re-read its persisted workspaces when shown.
   useEffect(() => {
-    initialize();
-  }, [initialize]);
-
-  useEffect(() => {
-    if (initialized) fetchWorkspaces();
-  }, [initialized, fetchWorkspaces]);
+    window.addEventListener("focus", reloadFromStorage);
+    return () => window.removeEventListener("focus", reloadFromStorage);
+  }, [reloadFromStorage]);
 
   useEffect(() => {
     const refresh = () => {
@@ -80,7 +76,9 @@ export function TrayPopoverWindow() {
   const submitQuickTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!taskText.trim()) return;
-    await addTask(taskText.trim(), workspaceId);
+    await invoke("emit_tray_action", {
+      action: TRAY_ADD_TASK_PREFIX + JSON.stringify({ text: taskText.trim(), workspaceId }),
+    });
     setTaskText("");
   };
 

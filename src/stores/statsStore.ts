@@ -52,6 +52,58 @@ function toDbTimerMode(mode: string): string {
   return mode === "longBreak" ? "long_break" : mode;
 }
 
+const SESSION_OUTBOX_KEY = "zoneflow-session-outbox";
+
+interface SessionRow {
+  id: string;
+  user_id: string;
+  workspace_id: string | null;
+  mode: string;
+  status: "completed";
+  duration: number;
+  elapsed: number;
+  started_at: string;
+  ended_at: string;
+}
+
+function loadOutbox(): SessionRow[] {
+  try {
+    return JSON.parse(localStorage.getItem(SESSION_OUTBOX_KEY) ?? "[]") as SessionRow[];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Uploads queued sessions for `userId`. Client ids + ignoreDuplicates make retries
+ * safe, so the server stats trigger counts each session once.
+ */
+export async function flushSessionOutbox(userId: string): Promise<void> {
+  const mine = loadOutbox().filter((row) => row.user_id === userId);
+  if (mine.length === 0) return;
+  const { error } = await supabase
+    .from("focus_sessions")
+    .upsert(mine, { onConflict: "id", ignoreDuplicates: true });
+  if (error) throw error;
+  const sent = new Set(mine.map((row) => row.id));
+  localStorage.setItem(
+    SESSION_OUTBOX_KEY,
+    JSON.stringify(loadOutbox().filter((row) => !sent.has(row.id)))
+  );
+}
+
+/** Points queued sessions at adopted workspace ids (see sync first-run dedupe). */
+export function remapOutboxWorkspaces(remap: Record<string, string>) {
+  const outbox = loadOutbox().map((row) =>
+    row.workspace_id && remap[row.workspace_id] ? { ...row, workspace_id: remap[row.workspace_id] } : row
+  );
+  localStorage.setItem(SESSION_OUTBOX_KEY, JSON.stringify(outbox));
+}
+
+export function clearSessionOutbox() {
+  localStorage.removeItem(SESSION_OUTBOX_KEY);
+}
+
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
@@ -138,7 +190,9 @@ export const useStatsStore = create<StatsStoreState>((set, get) => ({
     if (!user || mode !== "focus") return;
 
     // Only the session row is written; a DB trigger updates daily_stats and profile totals.
-    await supabase.from("focus_sessions").insert({
+    // Queued first so a session finished offline uploads on a later sync.
+    const row: SessionRow = {
+      id: crypto.randomUUID(),
       user_id: user.id,
       workspace_id: workspaceId ?? null,
       mode: toDbTimerMode(mode),
@@ -147,7 +201,13 @@ export const useStatsStore = create<StatsStoreState>((set, get) => ({
       elapsed: durationSeconds,
       started_at: new Date(Date.now() - durationSeconds * 1000).toISOString(),
       ended_at: new Date().toISOString(),
-    });
+    };
+    localStorage.setItem(SESSION_OUTBOX_KEY, JSON.stringify([...loadOutbox(), row]));
+    try {
+      await flushSessionOutbox(user.id);
+    } catch (e) {
+      console.warn("[sync] session upload deferred:", e);
+    }
     useAuthStore.getState().fetchProfile();
 
     // Check time-of-day badges

@@ -1,9 +1,8 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { useTimerStore } from "../../stores/timerStore";
 import { useStatsStore } from "../../stores/statsStore";
 import { useTaskStore } from "../../stores/taskStore";
 import { useAppStore } from "../../stores/appStore";
-import { useAuthStore } from "../../stores/authStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useAlertStore } from "../../stores/alertStore";
 import { useFocusShieldStore } from "../../stores/focusShieldStore";
@@ -49,9 +48,7 @@ export function TimerView() {
   const recordSession = useStatsStore((s) => s.recordSession);
   const completedToday = useTaskStore((s) => s.completedTasksToday);
   const tasks = useTaskStore((s) => s.tasks);
-  const fetchTasks = useTaskStore((s) => s.fetchTasks);
   const setQuickCaptureOpen = useAppStore((s) => s.setQuickCaptureOpen);
-  const user = useAuthStore((s) => s.user);
   const settings = useSettingsStore((s) => s.settings);
   const updateSetting = useSettingsStore((s) => s.updateSetting);
   const liveAlerts = useAlertStore((s) => s.getLiveAlerts());
@@ -60,10 +57,6 @@ export function TimerView() {
 
   const color = modeColor(mode);
   const label = modeLabel(mode);
-
-  useEffect(() => {
-    if (user) fetchTasks();
-  }, [user, fetchTasks]);
 
   const upNextTasks = useMemo(
     () => tasks.filter((task) => !task.is_done).slice(0, 3),

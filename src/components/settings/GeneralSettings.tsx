@@ -6,6 +6,7 @@ import { disable as disableAutostart, enable as enableAutostart } from "@tauri-a
 import { LogOut, User, Palette } from "lucide-react";
 import type { AppSettings } from "../../types";
 import { SettingsInput, SettingsSection, SettingsToggle } from "./SettingsControls";
+import { DeleteAccount } from "./DeleteAccount";
 
 export function GeneralSettings({ onSignIn }: { onSignIn: () => void }) {
   const { settings, updateSetting } = useSettingsStore();
@@ -18,6 +19,7 @@ export function GeneralSettings({ onSignIn }: { onSignIn: () => void }) {
   const [alertTitle, setAlertTitle] = useState("");
   const [alertStart, setAlertStart] = useState("09:00");
   const [alertEnd, setAlertEnd] = useState("09:30");
+  const [accountNotice, setAccountNotice] = useState("");
 
   useEffect(() => {
     setDisplayNameDraft(profile?.display_name ?? "");
@@ -42,24 +44,28 @@ export function GeneralSettings({ onSignIn }: { onSignIn: () => void }) {
   return (
     <>
       <SettingsSection title="ACCOUNT">
+        {accountNotice && <p className="text-xs text-zf-text-secondary">{accountNotice}</p>}
         {user ? (
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-zf-surface-light flex items-center justify-center">
-                <User size={18} className="text-zf-text-secondary" />
+          <>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-zf-surface-light flex items-center justify-center">
+                  <User size={18} className="text-zf-text-secondary" />
+                </div>
+                <div>
+                  <div className="text-sm font-medium">{profile?.display_name || "User"}</div>
+                  <div className="text-xs text-zf-text-secondary">{user.email}</div>
+                </div>
               </div>
-              <div>
-                <div className="text-sm font-medium">{profile?.display_name || "User"}</div>
-                <div className="text-xs text-zf-text-secondary">{user.email}</div>
-              </div>
+              <button
+                onClick={signOut}
+                className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-zf-danger hover:bg-zf-surface-light"
+              >
+                <LogOut size={14} /> Sign Out
+              </button>
             </div>
-            <button
-              onClick={signOut}
-              className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-zf-danger hover:bg-zf-surface-light"
-            >
-              <LogOut size={14} /> Sign Out
-            </button>
-          </div>
+            <DeleteAccount onDeleted={setAccountNotice} />
+          </>
         ) : (
           <button
             onClick={onSignIn}

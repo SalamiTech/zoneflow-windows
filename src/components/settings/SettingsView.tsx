@@ -1,6 +1,4 @@
-import { useEffect, useState } from "react";
-import { useAuthStore } from "../../stores/authStore";
-import { useTaskStore } from "../../stores/taskStore";
+import { useState } from "react";
 import { AuthView } from "../auth/AuthView";
 import { GeneralSettings } from "./GeneralSettings";
 import { TimerSettings } from "./TimerSettings";
@@ -24,14 +22,8 @@ const tabs: { id: SettingsTab; label: string }[] = [
 ];
 
 export function SettingsView() {
-  const user = useAuthStore((s) => s.user);
-  const fetchWorkspaces = useTaskStore((s) => s.fetchWorkspaces);
   const [showAuth, setShowAuth] = useState(false);
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
-
-  useEffect(() => {
-    if (user) fetchWorkspaces();
-  }, [user, fetchWorkspaces]);
 
   return (
     <div className="p-6 h-full overflow-y-auto">

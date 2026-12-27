@@ -119,12 +119,11 @@ export function IntegrationsSettings() {
   const handleSyncIdeasToNotion = async () => {
     const token = settings.notionToken.trim();
     const databaseId = settings.notionDatabaseId.trim();
-    const activeIdeas = ideas.filter((idea) => !idea.converted_to_task);
-    if (!token || !databaseId || activeIdeas.length === 0) return;
+    if (!token || !databaseId || ideas.length === 0) return;
 
     setNotionNotice("Syncing ideas...");
     let synced = 0;
-    for (const idea of activeIdeas) {
+    for (const idea of ideas) {
       const title = idea.text.length > 80 ? `${idea.text.slice(0, 77)}...` : idea.text;
       const page = await createNotionPage(token, databaseId, title, idea.text);
       if (page) synced += 1;
@@ -362,7 +361,7 @@ export function IntegrationsSettings() {
           disabled={
             !settings.notionToken.trim() ||
             !settings.notionDatabaseId.trim() ||
-            ideas.filter((idea) => !idea.converted_to_task).length === 0
+            ideas.length === 0
           }
           className="px-3 py-2 rounded-lg bg-zf-surface-light text-sm disabled:opacity-40"
         >

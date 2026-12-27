@@ -8,6 +8,7 @@ import {
 } from "../lib/constants";
 import { useSettingsStore } from "./settingsStore";
 import { useStatsStore } from "./statsStore";
+import { logFocusToGitHub, logFocusToLinear } from "../services/github-linear";
 
 interface TimerStoreState {
   state: TimerState;
@@ -253,6 +254,9 @@ function handleSessionComplete(store: TimerStoreState, set: SetState) {
     });
 
     useStatsStore.getState().recordSession("focus", totalDuration);
+    const minutes = Math.round(totalDuration / 60);
+    if (settings.githubToken && settings.githubIssueUrl) void logFocusToGitHub(settings.githubToken, settings.githubIssueUrl, minutes);
+    if (settings.linearToken && settings.linearIssueUrl) void logFocusToLinear(settings.linearToken, settings.linearIssueUrl, minutes);
     sendNotification("Focus Complete!", `Time for a ${isLongBreak ? "long " : ""}break.`);
     if (settings.autoStartBreak) useTimerStore.getState().start();
   } else {

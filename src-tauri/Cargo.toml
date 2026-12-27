@@ -3,6 +3,8 @@ name = "zoneflow-windows"
 version = "1.0.0"
 description = "ZoneFlow - Focus timer for deep work"
 authors = ["SalamiTech"]
+license = "MIT"
+repository = "https://github.com/SalamiTech/zoneflow-windows"
 edition = "2021"
 
 [lib]

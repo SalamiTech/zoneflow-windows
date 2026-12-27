@@ -1,7 +1,9 @@
 import type { TimerPreset, Badge, Challenge } from "../types";
 
-export const SUPABASE_URL = "https://aexkudlfzcinlvrpzgmn.supabase.co";
-export const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFleGt1ZGxmemNpbmx2cnB6Z21uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDIyNTk3NDQsImV4cCI6MjA1NzgzNTc0NH0.HmAWoSIuYFPHf0v62tv-n-zO0RhwfBPcuLHn2Mq6GFY";
+// ZoneFlow's hosted backend. The anon key is public by design (access is enforced by row-level security).
+// Override with VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY to develop against your own Supabase project.
+export const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || "https://aexkudlfzcinlvrpzgmn.supabase.co";
+export const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFleGt1ZGxmemNpbmx2cnB6Z21uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDIyNTk3NDQsImV4cCI6MjA1NzgzNTc0NH0.HmAWoSIuYFPHf0v62tv-n-zO0RhwfBPcuLHn2Mq6GFY";
 
 export const DEFAULT_FOCUS_DURATION = 25 * 60;
 export const DEFAULT_BREAK_DURATION = 5 * 60;

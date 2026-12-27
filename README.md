@@ -1,197 +1,114 @@
 # ZoneFlow for Windows
 
-Focus timer for deep work — built with Tauri 2.0.
+**A free focus app for Windows: focus timer, tasks, Focus Score and Focus Rooms, synced with ZoneFlow on macOS.**
 
-ZoneFlow helps you stay in the zone with Pomodoro-style focus sessions, task management, focus scoring, collaborative focus rooms, and integrations with Spotify, Discord, and more.
+[Download the beta](https://github.com/SalamiTech/zoneflow-releases/releases/tag/v1.0.0-windows) ·
+[Website](https://zoneflow.co) ·
+[Report a bug](https://github.com/SalamiTech/zoneflow-releases/issues) ·
+[Contributing](CONTRIBUTING.md)
 
-This is the Windows version of [ZoneFlow](https://zoneflow.co), sharing the same Supabase backend and user accounts as the macOS and iOS apps.
+ZoneFlow is a focus system, not just a Pomodoro timer. This repository is the Windows app, built with
+[Tauri 2](https://tauri.app) (Rust) and React. It shares accounts and data with the native macOS app,
+so you can start on one machine and pick up on another.
+
+> **Status: beta.** The installer isn't code-signed yet, so Windows SmartScreen will warn on first
+> install — click **More info → Run anyway**. The app updates itself after that.
 
 ## Features
 
-- **Timer** — Focus / Break / Long Break cycle with 4 presets (Classic, Deep Work, Sprint, Extended) and custom durations
-- **Tasks** — Create, complete, and organize tasks by workspace
-- **Ideas** — Quick Capture during focus sessions, convert to tasks later
-- **Statistics** — Weekly chart, daily breakdown, streaks, totals
-- **Focus Score** — Weighted 0–100 score (completion, consistency, quality, streak, breaks) with trend detection and personalized tips
-- **Badges** — 24 achievements across 5 categories (milestones, streaks, time, quality, special)
-- **Challenges** — 3 daily + 2 weekly challenges, auto-refreshing
-- **Focus Rooms** — Create/join rooms with codes, real-time timer sync via Supabase Realtime, member list
-- **Auth & Sync** — Email/password sign in, cloud sync across macOS, iOS, and Windows
-- **Spotify** — OAuth connect, Now Playing widget, auto-play on focus / auto-pause on break, playlist picker with curated focus playlists
-- **Discord** — Rich Presence showing timer state via Windows named pipe IPC
-- **Ambient Sounds** — 8 procedural soundscapes (rain, thunder, coffee shop, forest, ocean, white/brown/pink noise) via Web Audio API
-- **System Tray** — Timer countdown in tooltip, show/quit menu
-- **Notifications** — Windows toast notifications on session complete
-- **Auto-start** — Optional launch on login
-- **Keyboard Shortcuts** — Space (play/pause), Escape (reset), Ctrl+1–6 (navigate), Ctrl+Shift+C (quick capture)
+- **Focus timer** — focus / break / long-break cycle, presets (Classic 25/5, Deep Work 50/10, Sprint 15/3, Extended 45/10) or custom durations, auto-start options, accurate across sleep and restarts
+- **System tray** — countdown in the tray, quick controls and quick-add from the tray popover
+- **Tasks and workspaces** — colour-coded workspaces, tasks and ideas; works fully offline without an account
+- **Quick Capture** — jot an idea mid-session with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>
+- **Focus Score** — a 0–100 score from completion, consistency, quality, streaks and breaks, with trends and tips
+- **Badges and challenges** — 24 badges, plus daily and weekly challenges
+- **Stats** — weekly chart, daily breakdown and streaks, consistent across devices when signed in
+- **Focus Rooms** — create or join a room with a code and focus with friends on a synced timer
+- **Account sync** — tasks, workspaces, ideas, alerts and timer settings sync with ZoneFlow on macOS; offline changes upload later
+- **Integrations** — Spotify (now playing, auto-play on focus), Discord Rich Presence, Notion, GitHub and Linear focus logs, calendar
+- **Ambient sounds** — eight generated soundscapes (rain, forest, ocean, coffee shop, noise colours)
+- **Privacy** — API tokens are stored in Windows Credential Manager, never in plain files
 
-## Tech Stack
+### Keyboard shortcuts
 
-| Layer | Technology |
-|-------|------------|
-| Framework | [Tauri 2.0](https://tauri.app) |
-| Backend | Rust |
-| Frontend | React 19 + TypeScript |
-| Styling | Tailwind CSS v4 |
-| Bundler | Vite 7 |
-| State | Zustand |
-| Database | Supabase (PostgreSQL + Realtime + Auth) |
-| Charts | Recharts |
-| Icons | Lucide React |
+| Shortcut | Action |
+|---|---|
+| <kbd>Space</kbd> | Start / pause the timer |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>6</kbd> | Switch views |
+| <kbd>Ctrl</kbd>+<kbd>N</kbd> | New task |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Quick Capture |
 
-## Prerequisites
+## Install
 
-- [Node.js](https://nodejs.org) >= 20
-- [Rust](https://rustup.rs) (stable)
-- Windows 10/11 (for building the installer)
+Download **ZoneFlow-Windows-Setup.exe** from the
+[latest Windows release](https://github.com/SalamiTech/zoneflow-releases/releases/tag/v1.0.0-windows) and run it.
+Windows 10 or 11, 64-bit.
 
-## Quick Start
+## Development
+
+### Prerequisites
+
+- [Node.js](https://nodejs.org) 22.18+ and [Rust](https://rustup.rs) (stable)
+- On Windows: the [Tauri prerequisites](https://tauri.app/start/prerequisites/) (WebView2, MSVC build tools)
+
+### Run it
 
 ```bash
-# First-time setup — installs deps, verifies tools, runs checks
-make setup
-
-# Start dev mode with hot reload
-make dev
+make setup   # npm ci
+make dev     # run the app with hot reload
+make check   # TypeScript, sync merge checks, cargo check
+make build   # build the NSIS installer (on Windows)
 ```
 
-## CLI / Scripts
+You can also develop the UI on macOS or Linux with `make dev`. Windows-only code (such as Discord IPC) is
+compiled only on Windows with `#[cfg(target_os = "windows")]`.
 
-The project includes the same script pattern as the macOS app:
+### Backend
 
-| Command | What it does |
-|---------|-------------|
-| `make dev` | Start dev mode with hot reload |
-| `make build` | Build release installers (MSI + NSIS) into `dist/` |
-| `make release` | Build + version bump + git tag + push + GitHub release |
-| `make run` | Build and run the release binary |
-| `make check` | Run TypeScript + Rust type checks |
-| `make clean` | Remove all build artifacts |
-| `make setup` | First-time setup (install deps + verify tools) |
+The app talks to ZoneFlow's hosted [Supabase](https://supabase.com) project out of the box. You can
+sign up with your own account to develop against it. Row-level security limits every user to their own data, and the
+anon key in `src/lib/constants.ts` is public by design. To use your own Supabase project instead,
+copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
 
-Or use the scripts directly:
+Sync works like this (see `src/services/sync.ts` and `src/services/syncMerge.ts`):
 
-```bash
-./install.sh dev        # Dev mode (default)
-./install.sh build      # Build release
-./install.sh run        # Build and run
-./install.sh check      # Type checks
-./install.sh clean      # Clean artifacts
+- Records are local-first, each with a client-generated UUID.
+- Changes are pushed as upserts, and deletions as soft deletes.
+- The server stamps `updated_at`; clients pull rows changed since a stored cursor.
+- If a record has unpushed local changes, the local copy wins.
+- Completed sessions go through a local outbox and are inserted idempotently. The server then derives daily stats from them.
 
-./build_windows.sh      # Full build with version extraction + dist/ output
-./scripts/release.sh    # Interactive release (version bump menu, git tag, gh release)
-```
-
-## Build Output
-
-After `make build`, installers are collected in `release/`:
-
-```
-release/
-  ZoneFlow-1.0.0-Windows.msi          # MSI installer (Windows build)
-  ZoneFlow-1.0.0-Windows-setup.exe    # NSIS installer (Windows build)
-  ZoneFlow-1.0.0-macOS.dmg            # DMG installer (macOS build)
-```
-
-## Release
-
-`make release` (or `./scripts/release.sh`) runs an interactive flow:
-
-1. Preflight checks (git clean, tools installed)
-2. Version bump menu (patch / minor / major / custom / skip)
-3. Updates version in `Cargo.toml`, `tauri.conf.json`, `package.json`
-4. Builds release
-5. Commits version bump + creates annotated git tag
-6. Pushes to origin
-7. Creates GitHub Release with installers attached via `gh`
-
-## CI/CD
-
-Push a version tag to trigger the GitHub Actions build:
-
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
-
-The workflow at `.github/workflows/build.yml` builds on `windows-latest` and creates a draft GitHub Release with the installer attached.
-
-## Project Structure
+### Project structure
 
 ```
 src/
-  components/
-    auth/           Auth modal (sign in / sign up)
-    focus-score/    Focus Score dashboard + Badges grid
-    ideas/          Ideas list + Quick Capture overlay
-    integrations/   Spotify widget, Ambient sounds, Discord presence
-    layout/         Sidebar + App layout shell
-    rooms/          Focus Rooms lobby + live room view
-    settings/       Settings page (timer, sound, integrations, system)
-    stats/          Statistics with weekly bar chart
-    tasks/          Task list with workspace filtering
-    timer/          Timer ring, controls, preset picker
-  lib/
-    constants.ts    Supabase config, presets, badges, challenges, sounds
-    theme.ts        Color palette matching macOS Theme.swift
-  services/
-    deeplink.ts     zoneflow:// protocol handler (Spotify OAuth callback)
-    discord.ts      Discord Rich Presence via Tauri commands
-    github-linear.ts  GitHub/Linear focus time logging
-    notion.ts       Notion API integration
-    spotify.ts      Spotify Web API (OAuth, Now Playing, playlists)
-    supabase.ts     Supabase client
-  stores/
-    appStore.ts     Navigation, sidebar, quick capture state
-    authStore.ts    Supabase auth + profile
-    roomStore.ts    Focus Rooms + Realtime subscriptions
-    settingsStore.ts  Persisted app settings
-    statsStore.ts   Daily stats, focus score, badges, challenges
-    taskStore.ts    Tasks, ideas, workspaces
-    timerStore.ts   Timer state machine (focus/break/longBreak cycle)
-  types/
-    index.ts        All TypeScript type definitions
+  components/   UI by feature: timer, tasks, ideas, stats, focus-score, rooms, settings, tray, integrations
+  stores/       Zustand stores (timer, tasks, stats, rooms, auth, settings, alerts, focus shield)
+  services/     Supabase client, sync, Spotify, Discord, Notion, GitHub/Linear, calendar, export, secrets
+  lib/          Constants (presets, badges, backend config) and theme
+  types/        Shared TypeScript types
 src-tauri/
-  src/
-    lib.rs          System tray, Discord IPC, deep link handler
-    main.rs         Entry point
-build_windows.sh    Build script (version extraction, dist/ output)
-install.sh          Local dev runner (dev/build/run/check/clean)
+  src/lib.rs    Tray, secrets (OS keyring), Discord IPC, deep links, updater, autostart
 scripts/
-  release.sh        Release automation (version bump, tag, gh release)
-Makefile            Convenience targets wrapping the scripts
+  check-sync.mjs  Runnable checks for the sync merge rules
 ```
 
-## Design
+### Releasing
 
-Matches the macOS app's dark theme:
+Releases are built by `.github/workflows/release-windows.yml` on a `v<version>-windows` tag. It signs
+the update artifacts and publishes to
+[zoneflow-releases](https://github.com/SalamiTech/zoneflow-releases). You can also cross-compile from
+macOS with `make build-cross`; see the comment in the `Makefile` for the toolchain.
 
-| Token | Value |
-|-------|-------|
-| Background | `#07090F` |
-| Surface | `#0D1117` |
-| Surface Light | `#161B22` |
-| Accent (Focus) | `#4F8CFF` |
-| Break | `#40FFB0` |
-| Long Break | `#C77DFF` |
-| Warning | `#FFD93D` |
-| Danger | `#FF6B6B` |
+## Tech stack
 
-Timer uses monospaced font. Sidebar layout with main content + info panel on the timer page.
-
-## Supabase Backend
-
-Connects to the shared Supabase project at `aexkudlfzcinlvrpzgmn.supabase.co`. Same database tables used by macOS and iOS:
-
-`profiles` · `workspaces` · `tasks` · `focus_sessions` · `daily_stats` · `focus_rooms` · `room_members`
-
-Edge functions: `group-session`, `push-notify`
+Tauri 2 (Rust) · React 19 · TypeScript · Tailwind CSS 4 · Vite · Zustand · Supabase · Recharts · Lucide
 
 ## Related
 
-- [ZoneFlow macOS/iOS](https://github.com/SalamiTech/zoneflow) — Native Swift app
-- [ZoneFlow Website](https://github.com/SalamiTech/zoneflow-website) — Landing page at [zoneflow.co](https://zoneflow.co)
+- [ZoneFlow releases](https://github.com/SalamiTech/zoneflow-releases): downloads, release notes and the user guide
+- [zoneflow.co](https://zoneflow.co): website
 
 ## License
 
-MIT
+[MIT](LICENSE) © SalamiTech
